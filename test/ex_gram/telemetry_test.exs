@@ -5,6 +5,8 @@ defmodule ExGram.TelemetryTest do
 
   alias ExGram.Updates.Polling
 
+  @moduletag :capture_log
+
   setup {ExGram.Test, :set_from_context}
   setup {ExGram.Test, :verify_on_exit!}
 

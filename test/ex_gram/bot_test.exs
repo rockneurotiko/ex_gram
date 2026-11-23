@@ -658,6 +658,160 @@ defmodule ExGram.BotTest do
     end
   end
 
+  # --- Error Callback ---
+
+  describe "error callback" do
+    defmodule AnsweringBot do
+      @moduledoc false
+      use ExGram.Bot, name: :answering_bot
+
+      command("start")
+
+      def handle({:command, :start, _}, context) do
+        answer(context, "Welcome!")
+      end
+    end
+
+    defmodule OverridingErrorBot do
+      @moduledoc false
+      use ExGram.Bot, name: :overriding_error_bot
+
+      command("start")
+
+      def handle({:command, :start, _}, context) do
+        answer(context, "Welcome!")
+      end
+
+      @impl ExGram.Handler
+      def handle_error(error) do
+        Logger.warning("handled by the override")
+        error
+      end
+    end
+
+    defmodule NoHandlerBot do
+      @moduledoc false
+      use ExGram.Bot, name: :no_handler_bot
+    end
+
+    defp start_update(text) do
+      build_update(%{
+        message: build_message(%{chat: build_chat(%{id: 123}), text: text})
+      })
+    end
+
+    defp error_lines(log) do
+      log |> String.split("\n", trim: true) |> Enum.filter(&String.contains?(&1, "[error]"))
+    end
+
+    test "a failed answer logs one line and the bot keeps running", context do
+      {bot_name, _} = ExGram.Test.start_bot(context, AnsweringBot)
+
+      ExGram.Test.expect(
+        :send_message,
+        {:error, %ExGram.Error{code: 403, message: "Forbidden", metadata: %{parameters: []}}}
+      )
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          ExGram.Test.push_update(bot_name, start_update("/start"))
+        end)
+
+      assert [line] = error_lines(log)
+      assert line =~ "sendMessage"
+      assert line =~ "403"
+      assert line =~ "Forbidden"
+
+      assert is_pid(Process.whereis(bot_name)) and Process.alive?(Process.whereis(bot_name))
+    end
+
+    test "an error whose metadata is a struct logs one line and the bot keeps running", context do
+      {bot_name, _} = ExGram.Test.start_bot(context, AnsweringBot)
+
+      ExGram.Test.expect(
+        :send_message,
+        {:error, %ExGram.Error{code: 400, message: "Bad Request", metadata: struct(URI)}}
+      )
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          ExGram.Test.push_update(bot_name, start_update("/start"))
+        end)
+
+      assert [line] = error_lines(log)
+      assert line =~ "sendMessage"
+      assert line =~ "400"
+      assert line =~ "Bad Request"
+
+      assert is_pid(Process.whereis(bot_name)) and Process.alive?(Process.whereis(bot_name))
+    end
+
+    test "an error with no code logs no code label", context do
+      {bot_name, _} = ExGram.Test.start_bot(context, AnsweringBot)
+
+      # A response that does not cast to the expected type yields an error with no
+      # code, which the executer still labels with the method.
+      ExGram.Test.stub(:send_message, true)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          ExGram.Test.push_update(bot_name, start_update("/start"))
+        end)
+
+      assert [line] = error_lines(log)
+      assert line =~ "sendMessage"
+      refute line =~ "code nil"
+      assert line =~ "Expected a map for type ExGram.Model.Message, got: true"
+
+      assert is_pid(Process.whereis(bot_name)) and Process.alive?(Process.whereis(bot_name))
+    end
+
+    test "an overridden callback replaces the default log", context do
+      {bot_name, _} = ExGram.Test.start_bot(context, OverridingErrorBot)
+
+      ExGram.Test.expect(
+        :send_message,
+        {:error, %ExGram.Error{code: 403, message: "Forbidden", metadata: %{parameters: []}}}
+      )
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          ExGram.Test.push_update(bot_name, start_update("/start"))
+        end)
+
+      assert log =~ "handled by the override"
+      refute log =~ "ExGram error"
+    end
+
+    test "an unhandled update logs nothing", context do
+      {bot_name, _} = ExGram.Test.start_bot(context, NoHandlerBot)
+
+      handler_id = "unhandled-update-#{System.unique_integer([:positive])}"
+      test_pid = self()
+
+      :telemetry.attach(
+        handler_id,
+        [:ex_gram, :handler, :stop],
+        fn _event, _measurements, metadata, pid -> send(pid, {:handler_stopped, metadata}) end,
+        test_pid
+      )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          ExGram.Test.push_update(bot_name, start_update("just text"))
+
+          # Proves the update reached the default handle/2, which returns the
+          # not-handled sentinel instead of logging.
+          assert_receive {:handler_stopped, %{bot: ^bot_name, result_context: %ExGram.Error{code: :not_handled}}},
+                         1000
+        end)
+
+      assert error_lines(log) == []
+    end
+  end
+
   # --- Regex Pattern Handling ---
 
   describe "regex pattern handling" do

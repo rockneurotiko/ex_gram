@@ -51,6 +51,8 @@ defmodule ExGram.Bot do
 
       import ExGram.Dsl
 
+      require Logger
+
       def name, do: unquote(name)
 
       def child_spec(opts) do
@@ -63,6 +65,8 @@ defmodule ExGram.Bot do
         ExGram.Bot.Supervisor.start_link(opts, __MODULE__)
       end
 
+      # Default implementations
+
       @impl ExGram.Handler
       def init(_opts) do
         :ok
@@ -71,8 +75,6 @@ defmodule ExGram.Bot do
       def message(from, message) do
         GenServer.call(name(), {:message, from, message})
       end
-
-      # Default implementations
 
       @impl ExGram.Handler
       def handle(msg, _cnt) do
@@ -83,7 +85,29 @@ defmodule ExGram.Bot do
       end
 
       @impl ExGram.Handler
+      def handle_error(%ExGram.Error{code: :not_handled} = error), do: error
+
+      # A handler that answers, gets an API error and returns normally leaves no other trace,
+      # so the default callback is the only place this failure can be reported.
       def handle_error(error) do
+        case error do
+          %ExGram.Error{code: code, metadata: metadata} ->
+            # Structs are maps but have no Access, so a pattern match is the only safe read.
+            method =
+              case metadata do
+                %{method: m} when is_binary(m) -> " in #{m}"
+                _ -> ""
+              end
+
+            # Errors with no code (bad cast, bad token) would otherwise read "code nil".
+            code_label = if code == nil, do: "", else: "code #{inspect(code)}: "
+
+            Logger.error("ExGram error#{method}: #{code_label}#{Exception.message(error)}")
+
+          other ->
+            Logger.error("ExGram error: #{inspect(other)}")
+        end
+
         error
       end
 
