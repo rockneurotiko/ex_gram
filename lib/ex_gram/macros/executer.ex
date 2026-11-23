@@ -25,7 +25,7 @@ defmodule ExGram.Macros.Executer do
 
     with {:token, token} when is_binary(token) <- {:token, token},
          {:params, :ok} <-
-           {:params, check_params(check_params?, mandatory_types, method_ops, optional_types)} do
+           {:params, check_params(check_params?, mandatory_types, body, method_ops, optional_types)} do
       path = build_path(token, name)
 
       body =
@@ -279,10 +279,13 @@ defmodule ExGram.Macros.Executer do
     ArgumentError -> :error
   end
 
-  defp check_params(false, _mandatory, _optional, _optional_types), do: :ok
+  defp check_params(false, _mandatory, _mandatory_body, _optional, _optional_types), do: :ok
 
-  defp check_params(true, mandatory, optional, optional_types) do
-    mandatory_checks = mandatory |> Checker.check_types() |> mandatory_errors()
+  defp check_params(true, mandatory, mandatory_body, optional, optional_types) do
+    # the parameter types carry the values only, the names come from the mandatory body
+    mandatory_names = Enum.map(mandatory_body, &elem(&1, 0))
+
+    mandatory_checks = mandatory |> Checker.check_types() |> mandatory_errors(mandatory_names)
 
     optional =
       optional
@@ -303,12 +306,12 @@ defmodule ExGram.Macros.Executer do
     end
   end
 
-  defp mandatory_errors(:ok), do: :ok
+  defp mandatory_errors(:ok, _names), do: :ok
 
-  defp mandatory_errors({:error, errors}) do
+  defp mandatory_errors({:error, errors}, names) do
     msg =
       Enum.map_join(errors, ", ", fn {{value, types}, index} ->
-        expected_type_msg(index, types, value)
+        expected_type_msg(Enum.at(names, index), types, value)
       end)
 
     "Mandatory parameter types don't match: #{msg}"
