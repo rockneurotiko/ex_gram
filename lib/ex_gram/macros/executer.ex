@@ -49,14 +49,13 @@ defmodule ExGram.Macros.Executer do
       start_time = ExGram.Telemetry.start(:request, meta)
 
       try do
-        result =
+        case_result =
           case adapter.request(verb, path, body, adapter_opts) do
-            {:ok, body} ->
-              process_result(body, returned_type)
-
-            {:error, error} ->
-              {:error, error}
+            {:ok, body} -> process_result(body, returned_type)
+            {:error, error} -> {:error, error}
           end
+
+        result = with_method(case_result, name, meta.bot)
 
         ExGram.Telemetry.stop(:request, start_time, Map.put(meta, :result, result))
         result
@@ -246,6 +245,15 @@ defmodule ExGram.Macros.Executer do
   defp process_result(result, type) do
     ExGram.Cast.cast(result, type)
   end
+
+  # Errors keep the metadata their source built (wrong parameters reported by the Bot API,
+  # for example) and gain the method and the bot that produced them.
+  defp with_method({:error, %ExGram.Error{metadata: metadata} = error}, name, bot) do
+    base = if is_map(metadata) or is_nil(metadata), do: metadata || %{}, else: %{raw: metadata}
+    {:error, %{error | metadata: Map.merge(base, %{method: name, bot: bot})}}
+  end
+
+  defp with_method(result, _name, _bot), do: result
 
   defp create_multipart(body, []), do: body
 

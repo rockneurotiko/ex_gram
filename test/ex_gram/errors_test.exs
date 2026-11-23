@@ -1,6 +1,8 @@
 defmodule ExGram.ErrorsTest do
   use ExUnit.Case, async: true
 
+  setup {ExGram.Test, :verify_on_exit!}
+
   describe "mandatory parameter errors" do
     test "name the parameter instead of reporting its position" do
       assert {:error, %ExGram.Error{message: message}} = ExGram.get_chat(nil)
@@ -31,6 +33,68 @@ defmodule ExGram.ErrorsTest do
 
       assert message ==
                "Optional parameter types don't match: parameter message_thread_id expected [:integer] but got \"not a number\""
+    end
+  end
+
+  describe "error metadata" do
+    test "records the method of a call that the API rejected" do
+      ExGram.Test.stub_error(
+        :send_message,
+        %ExGram.Error{code: 403, message: "Forbidden", metadata: %{parameters: []}}
+      )
+
+      assert {:error, %ExGram.Error{metadata: metadata}} = ExGram.send_message(123, "Hi")
+
+      assert %{method: "sendMessage", parameters: [], bot: nil} = metadata
+    end
+
+    test "records the method when the response is not the expected type" do
+      ExGram.Test.stub(:get_chat, true)
+
+      assert {:error, %ExGram.Error{metadata: metadata}} = ExGram.get_chat(123)
+
+      assert %{method: "getChat", bot: nil} = metadata
+    end
+
+    test "keeps metadata that is not a map" do
+      ExGram.Test.stub_error(
+        :send_message,
+        %ExGram.Error{code: 400, message: "nope", metadata: "boom"}
+      )
+
+      assert {:error, %ExGram.Error{metadata: metadata}} = ExGram.send_message(123, "Hi")
+
+      assert metadata == %{method: "sendMessage", bot: nil, raw: "boom"}
+    end
+
+    test "carries the same metadata on the raised error" do
+      ExGram.Test.stub_error(
+        :send_message,
+        %ExGram.Error{code: 403, message: "Forbidden", metadata: %{parameters: []}}
+      )
+
+      error = assert_raise ExGram.Error, fn -> ExGram.send_message!(123, "Hi") end
+
+      assert %{method: "sendMessage", parameters: [], bot: nil} = error.metadata
+    end
+
+    test "records the method and the bot of a DSL answer" do
+      assert {:ok, _} = Registry.register(Registry.ExGram, :errors_test_bot, "TOKEN")
+
+      ExGram.Test.stub_error(
+        :send_message,
+        %ExGram.Error{code: 403, message: "Forbidden", metadata: %{parameters: []}}
+      )
+
+      cnt = %ExGram.Cnt{
+        name: :errors_test_bot,
+        answers: [{:response, %ExGram.Responses.Answer{text: "Hi", ops: []}}]
+      }
+
+      assert %ExGram.Cnt{responses: [{:error, %ExGram.Error{metadata: metadata}}]} =
+               ExGram.Dsl.send_answers(cnt)
+
+      assert %{method: "sendMessage", parameters: [], bot: :errors_test_bot} = metadata
     end
   end
 end
