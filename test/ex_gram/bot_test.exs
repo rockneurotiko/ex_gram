@@ -1103,6 +1103,16 @@ defmodule ExGram.BotTest do
       end)
     end
 
+    test "a send naming its own adapter needs no built-in one" do
+      without_loaded([Req, Tesla], fn ->
+        assert {:error, %ExGram.Error{code: :no_adapter}} =
+                 ExGram.send_message(123, "Hello", token: "TOKEN")
+
+        assert {:ok, %ExGram.Model.Message{}} =
+                 ExGram.send_message(123, "Hello", token: "TOKEN", adapter: StubAdapter)
+      end)
+    end
+
     # The adapter modules only exist when their dependency was present at compile time, so the
     # way to test a machine without them is to take their beams off the code path.
     defp without_loaded(modules, fun) do
