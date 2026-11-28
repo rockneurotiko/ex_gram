@@ -125,13 +125,26 @@ Add `ExGram` and your bot to the `children` list in `lib/my_app/application.ex`:
 ```elixir
 children = [
   ExGram,
-  {MyApp.Bot, [method: :polling, token: "YOUR_BOT_TOKEN"]}
+  {MyApp.Bot, [method: :polling]}
 ]
 ```
 
-Run your bot, replacing `YOUR_BOT_TOKEN` in the supervision tree above with the token from [@BotFather](https://t.me/botfather):
+The bot reads its token from the `:ex_gram, :token` key. `config/config.exs` is committed and
+compiled into every release, so the value there is a placeholder; the real token comes from
+the environment. Create `config/runtime.exs`, which lands it on the same key when the
+application boots:
+
+```elixir
+# config/runtime.exs
+import Config
+
+config :ex_gram, token: System.fetch_env!("BOT_TOKEN")
+```
+
+Start the bot with the token from [@BotFather](https://t.me/botfather) in `BOT_TOKEN`:
 
 ```bash
+export BOT_TOKEN="YOUR_BOT_TOKEN"
 mix run --no-halt
 ```
 
