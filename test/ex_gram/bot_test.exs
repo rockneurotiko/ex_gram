@@ -1043,6 +1043,10 @@ defmodule ExGram.BotTest do
       use ExGram.Bot, name: :adapterless_bot
     end
 
+    defmodule NoRequestAdapter do
+      @moduledoc false
+    end
+
     setup do
       configured = Application.get_env(:ex_gram, :adapter)
       Application.delete_env(:ex_gram, :adapter)
@@ -1111,6 +1115,56 @@ defmodule ExGram.BotTest do
         assert {:ok, %ExGram.Model.Message{}} =
                  ExGram.send_message(123, "Hello", token: "TOKEN", adapter: StubAdapter)
       end)
+    end
+
+    test "every shipped adapter resolves when it is available" do
+      adapters = [
+        ExGram.Adapter.Req,
+        ExGram.Adapter.Tesla,
+        ExGram.Adapter.Test,
+        ExGram.Adapter.Maxwell
+      ]
+
+      for adapter <- adapters, Code.ensure_loaded?(adapter) do
+        assert {:ok, ^adapter} = ExGram.Adapter.resolve(adapter: adapter)
+      end
+    end
+
+    test "an adapter that is not a module is rejected" do
+      for adapter <- ["Req", 42] do
+        assert {:error, %ExGram.Error{code: :invalid_adapter, message: message}} =
+                 ExGram.Adapter.resolve(adapter: adapter)
+
+        assert message =~ "is not a module"
+      end
+    end
+
+    test "a loaded module without request/4 is rejected" do
+      for adapter <- [Enum, NoRequestAdapter] do
+        assert {:error, %ExGram.Error{code: :invalid_adapter, message: message}} =
+                 ExGram.Adapter.resolve(adapter: adapter)
+
+        assert message =~ "does not export request/4"
+      end
+    end
+
+    test "a module that is not loaded is rejected" do
+      refute Code.ensure_loaded?(NotLoaded.Anywhere)
+
+      assert {:error, %ExGram.Error{code: :invalid_adapter, message: message}} =
+               ExGram.Adapter.resolve(adapter: NotLoaded.Anywhere)
+
+      assert message =~ "is not a loaded module"
+    end
+
+    test "a bot refuses to start when the adapter it is given cannot serve a call" do
+      assert {:error, %ExGram.Error{code: :invalid_adapter}} =
+               AdapterlessBot.start_link(method: :noup, adapter: Enum)
+    end
+
+    test "a send naming an unusable adapter returns an error instead of raising" do
+      assert {:error, %ExGram.Error{code: :invalid_adapter, metadata: %{method: "sendMessage"}}} =
+               ExGram.send_message(123, "Hello", token: "TOKEN", adapter: Enum)
     end
 
     # The adapter modules only exist when their dependency was present at compile time, so the

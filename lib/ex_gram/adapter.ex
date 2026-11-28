@@ -26,16 +26,45 @@ defmodule ExGram.Adapter do
 
   The adapter of the call wins, then the `:ex_gram, :adapter` configuration, then
   `ExGram.Adapter.Req` when Req is loaded, then `ExGram.Adapter.Tesla` when Tesla is
-  loaded. When none of the built-in adapters can be used the error names the missing
-  dependencies, so a misconfigured application fails at startup instead of on its first
-  request.
+  loaded.
+
+  A named adapter has to be a loaded module exporting `request/4`, the behaviour's only
+  callback. One that is not is rejected with an `ExGram.Error` instead of being handed to
+  the caller, so a misconfigured application fails at startup instead of on its first
+  request. When none of the built-in adapters can be used the error names the missing
+  dependencies.
   """
   @spec resolve(keyword()) :: {:ok, module()} | {:error, ExGram.Error.t()}
   def resolve(opts \\ []) do
     case Keyword.get(opts, :adapter) || ExGram.Config.get(:ex_gram, :adapter) do
       nil -> builtin_adapter()
-      adapter -> {:ok, adapter}
+      adapter -> validate(adapter)
     end
+  end
+
+  defp validate(adapter) when is_atom(adapter) do
+    cond do
+      not Code.ensure_loaded?(adapter) ->
+        {:error, invalid_adapter(adapter, "is not a loaded module")}
+
+      not function_exported?(adapter, :request, 4) ->
+        {:error, invalid_adapter(adapter, "does not export request/4")}
+
+      true ->
+        {:ok, adapter}
+    end
+  end
+
+  defp validate(adapter), do: {:error, invalid_adapter(adapter, "is not a module")}
+
+  defp invalid_adapter(adapter, reason) do
+    %ExGram.Error{
+      code: :invalid_adapter,
+      message:
+        "The adapter #{inspect(adapter)} #{reason}. An adapter is a loaded module exporting " <>
+          "request/4, like ExGram.Adapter.Req, ExGram.Adapter.Tesla or ExGram.Adapter.Test. " <>
+          "Set it with config :ex_gram, adapter: MyAdapter or pass adapter: MyAdapter to the call."
+    }
   end
 
   defp builtin_adapter do
@@ -46,7 +75,8 @@ defmodule ExGram.Adapter do
   end
 
   defp usable?({adapter, dependency}) do
-    Code.ensure_loaded?(dependency) and Code.ensure_loaded?(adapter)
+    Code.ensure_loaded?(dependency) and Code.ensure_loaded?(adapter) and
+      function_exported?(adapter, :request, 4)
   end
 
   defp no_adapter_message do

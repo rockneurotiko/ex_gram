@@ -24,7 +24,7 @@ defmodule ExGram.Bot.Supervisor do
   end
 
   def start_link(opts, module) do
-    case ExGram.Adapter.resolve([]) do
+    case ExGram.Adapter.resolve(opts) do
       {:ok, _adapter} ->
         supervisor_name = opts[:name] || Module.concat(module, Supervisor)
         params = Keyword.put(opts, :module, module)
