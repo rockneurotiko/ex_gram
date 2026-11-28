@@ -55,7 +55,7 @@ if Code.ensure_loaded?(Tesla) do
       {:ok, body}
     end
 
-    defp handle_result({:ok, %{body: %{ok: false} = body}}) do
+    defp handle_result({:ok, %{body: %{ok: false, error_code: _, description: _} = body}}) do
       {:error, ExGram.Error.from_api_response(body)}
     end
 

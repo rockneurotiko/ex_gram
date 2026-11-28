@@ -117,7 +117,7 @@ if Code.ensure_loaded?(Req) do
       {:ok, body}
     end
 
-    defp handle_result({_req, %Req.Response{body: %{ok: false} = body}}) do
+    defp handle_result({_req, %Req.Response{body: %{ok: false, error_code: _, description: _} = body}}) do
       {:error, ExGram.Error.from_api_response(body)}
     end
 

@@ -79,6 +79,16 @@ defmodule ExGram.Adapter.ApiErrorTest do
     end
   end
 
+  test "a failure body without a code or description is a status mismatch, not a raise" do
+    base_url = serve(Jason.encode!(%{ok: false}))
+
+    Application.put_env(:ex_gram, :base_url, base_url)
+
+    for adapter <- @adapters do
+      assert {:error, %ExGram.Error{code: :response_status_not_match}} = request(adapter)
+    end
+  end
+
   test "defaults to no retry hint" do
     fields = Map.from_struct(%ExGram.Error{})
 
