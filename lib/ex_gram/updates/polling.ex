@@ -8,9 +8,9 @@ defmodule ExGram.Updates.Polling do
   Automatically deletes any existing webhook on startup (configurable with
   `:delete_webhook` option).
 
-  A rate-limited request waits the `retry_after` hint before asking again, and an
-  authentication error stops this worker instead of retrying with a token the Bot API
-  has already rejected.
+  A rate-limited request waits the `retry_after` hint, clamped between one polling interval
+  and an hour, before asking again. An authentication error stops this worker instead of
+  retrying with a token the Bot API has already rejected.
 
   Configured with `config :ex_gram, updates: ExGram.Updates.Polling, polling: [...]`.
 
@@ -25,6 +25,8 @@ defmodule ExGram.Updates.Polling do
   @polling_timeout 100
   @rate_limit_code 429
   @authentication_code 401
+  # Waiting longer than this is a silent death for the bot, not a backoff.
+  @max_retry_delay 60 * 60 * 1000
 
   def start_link(%{bot: bot, token: token} = opts) do
     opts = Map.drop(opts, [:bot, :token])
@@ -116,8 +118,12 @@ defmodule ExGram.Updates.Polling do
 
   # Anything that is not a rate limit carrying a wait hint keeps the normal cadence,
   # so transient network failures are retried as fast as the polling interval allows.
+  # A hint is clamped to what this worker can wait out: a zero would poll as fast as the
+  # API answers, and a timer above 4 294 967 295 ms raises, which crashes the worker.
   defp retry_delay(%ExGram.Error{code: @rate_limit_code, retry_after: seconds})
-       when is_integer(seconds) and seconds >= 0, do: seconds * 1000
+       when is_integer(seconds) and seconds >= 0 do
+    seconds |> Kernel.*(1000) |> max(@polling_timeout) |> min(@max_retry_delay)
+  end
 
   defp retry_delay(_error), do: @polling_timeout
 

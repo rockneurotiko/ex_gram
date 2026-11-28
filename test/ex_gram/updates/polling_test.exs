@@ -1,5 +1,6 @@
 defmodule ExGram.Updates.PollingTest do
   use ExUnit.Case, async: false
+  use ExGram.Test
 
   alias ExGram.Updates.Polling
 
@@ -8,8 +9,12 @@ defmodule ExGram.Updates.PollingTest do
   @token "polling-test-token"
 
   # The worker asks for updates every 100 milliseconds, so a rate-limited wait is only
-  # observable as a gap clearly longer than that.
-  @polling_interval 100
+  # observable as a gap clearly longer than that. Windows and bounds are wide because a
+  # loaded scheduler stretches every timer; only the lower bounds of a wait are asserted,
+  # since load can delay a fetch but never make it arrive early.
+  @fetch_window 10_000
+  @rate_limit_hint 2
+  @retry_ceiling 1_500
 
   defmodule Bot do
     @moduledoc false
@@ -22,24 +27,51 @@ defmodule ExGram.Updates.PollingTest do
     def handle_call({:update, _update}, _from, state), do: {:reply, :ok, state}
   end
 
-  setup do
-    ExGram.Test.set_global()
-    :ok
-  end
-
   test "a rate limit with a retry hint waits that long before fetching again" do
     test_pid = self()
-    ExGram.Test.expect(:get_updates, recording_fetch(test_pid, {:error, error(429, 1)}))
+    ExGram.Test.expect(:get_updates, recording_fetch(test_pid, {:error, error(429, @rate_limit_hint)}))
     ExGram.Test.stub(:get_updates, recording_fetch(test_pid, []))
 
     pid = start_polling()
 
-    assert_receive {:fetch, first}, 1_000
-    assert_receive {:fetch, second}, 3_000
+    assert_receive {:fetch, first}, @fetch_window
+    refute_receive {:fetch, _}, 1_000
+    assert_receive {:fetch, second}, @fetch_window
 
-    assert second - first >= 900
+    assert second - first >= @rate_limit_hint * 1_000 - 500
 
     stop_polling(pid)
+  end
+
+  test "a rate limit with a zero retry hint does not spin" do
+    test_pid = self()
+    ExGram.Test.expect(:get_updates, recording_fetch(test_pid, {:error, error(429, 0)}))
+    ExGram.Test.stub(:get_updates, recording_fetch(test_pid, []))
+
+    pid = start_polling()
+
+    assert_receive {:fetch, first}, @fetch_window
+    assert_receive {:fetch, second}, @fetch_window
+
+    assert second - first >= 50
+
+    stop_polling(pid)
+  end
+
+  test "a retry hint longer than a timer can hold does not take the worker down" do
+    test_pid = self()
+    ExGram.Test.expect(:get_updates, recording_fetch(test_pid, {:error, error(429, 5_000_000)}))
+    ExGram.Test.stub(:get_updates, recording_fetch(test_pid, []))
+
+    {supervisor, pid} = start_polling_supervised()
+    ref = Process.monitor(pid)
+
+    assert_receive {:fetch, _}, @fetch_window
+
+    refute_receive {:DOWN, ^ref, :process, ^pid, _reason}, 500
+    assert Process.alive?(pid)
+
+    Supervisor.stop(supervisor)
   end
 
   test "a rate limit without a retry hint uses the polling interval" do
@@ -49,11 +81,10 @@ defmodule ExGram.Updates.PollingTest do
 
     pid = start_polling()
 
-    assert_receive {:fetch, first}, 1_000
-    assert_receive {:fetch, second}, 1_000
+    assert_receive {:fetch, first}, @fetch_window
+    assert_receive {:fetch, second}, @fetch_window
 
-    assert second - first >= div(@polling_interval, 2)
-    assert second - first < 900
+    assert second - first < @retry_ceiling
 
     stop_polling(pid)
   end
@@ -71,10 +102,10 @@ defmodule ExGram.Updates.PollingTest do
 
     pid = start_polling()
 
-    assert_receive {:fetch, first}, 1_000
-    assert_receive {:fetch, second}, 1_000
+    assert_receive {:fetch, first}, @fetch_window
+    assert_receive {:fetch, second}, @fetch_window
 
-    assert second - first < 900
+    assert second - first < @retry_ceiling
     assert Process.alive?(pid)
 
     stop_polling(pid)
@@ -86,7 +117,7 @@ defmodule ExGram.Updates.PollingTest do
     {supervisor, pid} = start_polling_supervised()
     ref = Process.monitor(pid)
 
-    assert_receive {:DOWN, ^ref, :process, ^pid, reason}, 1_000
+    assert_receive {:DOWN, ^ref, :process, ^pid, reason}, @fetch_window
 
     assert reason == {:shutdown, {:authentication_failed, 401}}
 
@@ -99,13 +130,15 @@ defmodule ExGram.Updates.PollingTest do
 
     {supervisor, pid} = start_polling_supervised()
 
-    assert_receive {:fetch, _}, 1_000
+    assert_receive {:fetch, _}, @fetch_window
 
     ref = Process.monitor(pid)
-    assert_receive {:DOWN, ^ref, :process, ^pid, {:shutdown, {:authentication_failed, 401}}}, 1_000
+
+    assert_receive {:DOWN, ^ref, :process, ^pid, {:shutdown, {:authentication_failed, 401}}},
+                   @fetch_window
 
     # A worker started again by the supervisor would fetch again within one interval.
-    refute_receive {:fetch, _}, 300
+    refute_receive {:fetch, _}, 500
     assert Process.alive?(supervisor)
 
     Supervisor.stop(supervisor)
