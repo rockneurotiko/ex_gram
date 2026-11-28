@@ -12,9 +12,10 @@ defmodule ExGram.Bot.Supervisor do
   `{:error, %ExGram.Error{}}` instead of letting the first API call fail.
 
   The same happens when no bot token can be found. The token is read from the `token:`
-  option of the bot and then from `config :ex_gram, token: ...`, with `nil` and the empty
-  string both counting as absent. A token in the option wins over one in the config, which
-  lets a single application run several bots and still keep one configured default.
+  option of the bot and then from `config :ex_gram, token: ...`; only a non-empty string
+  counts as a token, so `nil` and the empty string are absent. A token in the option wins
+  over one in the config, which lets a single application run several bots and still keep
+  one configured default.
   """
   alias ExGram.Dispatcher
 
@@ -65,7 +66,7 @@ defmodule ExGram.Bot.Supervisor do
   defp resolve_token(opts) do
     sources = [Keyword.get(opts, :token), ExGram.Config.get(:ex_gram, :token)]
 
-    case Enum.find(sources, &(&1 not in [nil, ""])) do
+    case Enum.find(sources, &(is_binary(&1) and &1 != "")) do
       nil ->
         {:error,
          %ExGram.Error{
@@ -73,7 +74,7 @@ defmodule ExGram.Bot.Supervisor do
            message:
              "No bot token was found. Pass it with the token: option of the bot, like " <>
                "{MyBot, [method: :polling, token: \"...\"]}, or set it with " <>
-               "config :ex_gram, token: \"...\". A nil token and an empty string count as absent."
+               "config :ex_gram, token: \"...\". Only a non-empty string counts as a token."
          }}
 
       token ->

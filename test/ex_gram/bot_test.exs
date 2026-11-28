@@ -1233,10 +1233,23 @@ defmodule ExGram.BotTest do
                TokenBot.start_link(method: :noup, token: "")
     end
 
+    test "a token that is not a string is treated as absent" do
+      assert {:error, %ExGram.Error{code: :missing_token}} =
+               TokenBot.start_link(method: :noup, token: {:system, "BOT_TOKEN"})
+    end
+
     test "a token only in config is used" do
       Application.put_env(:ex_gram, :token, "CONFIG_TOKEN")
 
       start_bot!()
+
+      assert ExGram.Token.fetch(bot: TokenBot.name()) == "CONFIG_TOKEN"
+    end
+
+    test "an empty token option falls back to the configured one" do
+      Application.put_env(:ex_gram, :token, "CONFIG_TOKEN")
+
+      start_bot!(token: "")
 
       assert ExGram.Token.fetch(bot: TokenBot.name()) == "CONFIG_TOKEN"
     end
