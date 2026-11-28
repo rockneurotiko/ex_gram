@@ -89,7 +89,12 @@ defmodule ExGram.Dsl do
     edit(cnt, :markup, m, ops)
   end
 
-  def edit(_cnt, _, _, _, _), do: raise("Wrong params")
+  def edit(_cnt, type, _, _, _) do
+    raise %ExGram.Error{
+      code: :invalid_dsl_args,
+      message: "edit/5 expects :inline or :markup as the second argument, got: #{inspect(type)}"
+    }
+  end
 
   @spec delete(Cnt.t()) :: Cnt.t()
   def delete(cnt) do
