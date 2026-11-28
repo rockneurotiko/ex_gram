@@ -82,23 +82,45 @@ end
 
 ## Configure Your Application
 
-Get your bot token from [@BotFather](https://t.me/botfather) and configure it in `config/config.exs`.
-A project made with `mix new --sup` has no `config` directory yet: create the file with `import Config`
-at the top.
+Get your bot token from [@BotFather](https://t.me/botfather). The bot looks for it in the
+`token:` option of the bot first, then in the `:ex_gram, :token` application config. Only a
+non-empty string counts, so `nil` and `""` are treated as missing. When neither place has a
+token the supervisor refuses to start and returns an `ExGram.Error` that names both places.
+
+There are two ways to set it: one for development, one for production.
+
+### Development
+
+Put the token in `config/config.exs`. A project made with `mix new --sup` has no `config`
+directory yet: create the file with `import Config` at the top.
 
 ```elixir
+# config/config.exs
 import Config
 
-config :ex_gram,
-  token: "YOUR_BOT_TOKEN_HERE"
+config :ex_gram, token: "YOUR_BOT_TOKEN_HERE"
 ```
 
-**Security Note:** For production, use environment variables instead:
+### Production
+
+Never commit a real token. In production read it from the environment when the release boots,
+in `config/runtime.exs`:
 
 ```elixir
-config :ex_gram,
-  token: System.get_env("BOT_TOKEN")
+# config/runtime.exs
+import Config
+
+if config_env() == :prod do
+  config :ex_gram, token: System.fetch_env!("BOT_TOKEN")
+end
 ```
+
+`System.fetch_env!/1` raises at boot when `BOT_TOKEN` is unset, so a release fails loudly
+instead of starting a bot that never receives anything.
+
+A `token:` passed to the bot itself is read before the config key and wins over it, which is
+what you want when one application runs several bots. With a single bot the config alone is
+enough, so the supervision tree below leaves the option out.
 
 ## Add Bot to Supervision Tree
 
@@ -112,7 +134,7 @@ defmodule MyBot.Application do
   def start(_type, _args) do
     children = [
       ExGram,
-      {MyBot.Bot, [method: :polling, token: Application.fetch_env!(:ex_gram, :token)]}
+      {MyBot.Bot, [method: :polling]}
     ]
 
     opts = [strategy: :one_for_one, name: MyBot.Supervisor]
@@ -122,9 +144,9 @@ end
 ```
 
 **Key points:**
-- `ExGram` must be started before your bot 
+- `ExGram` must be started before your bot
 - `method: :polling` - Use polling to receive updates, learn more about how to get updates [in this guide](polling-and-webhooks.md)
-- `token:` - Pass the token explicitly
+- no `token:` here - the bot reads the one you configured, and adding `token:` to this list overrides it
 
 ## Run Your Bot
 
@@ -136,48 +158,6 @@ mix run --no-halt
 
 Open Telegram and send `/start` to your bot. It should reply with "Hi!"
 
-## Token Configuration Options
-
-### 1. Global Config + Explicit on bot
-
-If you just have one bot, this combination will allow you to use the DSL and the normal methods without any problem.
-
-```elixir
-# config/config.exs
-config :ex_gram, token: "TOKEN"
-
-# lib/my_bot/application.ex
-token = System.get_env("BOT_TOKEN") || Application.fetch_env!(:ex_gram, :token)
-{MyBot.Bot, [method: :polling, token: token]}
-```
-
-### 2. Only global config
-
-If you are just going to use the normal methods, no `ExGram.Bot` bots, then you can just configure the global token.
-
-```elixir
-# config/config.exs
-config :ex_gram, token: "TOKEN"
-```
-
-### 3. Runtime Configuration
-
-**DO NOT** hardcode any token in any configuration file or source code. It's the most common reason people publish secret tokens by mistake.
-
-The easiest way to avoid this is to have a `config/runtime.exs`
-
-```elixir
-# config/runtime.exs
-import Config
-
-if config_env() == :prod do
-  config :ex_gram, token: System.fetch_env!("BOT_TOKEN")
-end
-
-# config/config.exs
-config :ex_gram, token: "fake token"
-```
-
 ## Next Steps
 
 Now that you have a working bot:
@@ -187,6 +167,11 @@ Now that you have a working bot:
 - [Polling and Webhooks](polling-and-webhooks.md) - Configure how your bot receives updates
 
 ## Troubleshooting
+
+### "No bot token was found"
+
+The supervisor started without a token: set it in `config/config.exs`, or in `config/runtime.exs`
+for a release, or pass `token:` to the bot. The error message names both places.
 
 ### Bot doesn't respond
 
