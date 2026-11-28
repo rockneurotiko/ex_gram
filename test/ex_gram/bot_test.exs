@@ -1192,6 +1192,68 @@ defmodule ExGram.BotTest do
     end
   end
 
+  # --- Token Resolution ---
+
+  describe "token resolution" do
+    defmodule TokenBot do
+      @moduledoc false
+      use ExGram.Bot, name: :token_test_bot
+    end
+
+    setup do
+      configured = Application.get_env(:ex_gram, :token)
+      Application.delete_env(:ex_gram, :token)
+
+      on_exit(fn ->
+        if configured do
+          Application.put_env(:ex_gram, :token, configured)
+        else
+          Application.delete_env(:ex_gram, :token)
+        end
+      end)
+
+      :ok
+    end
+
+    test "startup fails naming the option and the config key when there is no token" do
+      assert {:error, %ExGram.Error{code: :missing_token, message: message}} =
+               TokenBot.start_link(method: :noup)
+
+      assert message =~ "token:"
+      assert message =~ ":ex_gram, token:"
+    end
+
+    test "a nil token is treated as absent" do
+      assert {:error, %ExGram.Error{code: :missing_token}} =
+               TokenBot.start_link(method: :noup, token: nil)
+    end
+
+    test "an empty token is treated as absent" do
+      assert {:error, %ExGram.Error{code: :missing_token}} =
+               TokenBot.start_link(method: :noup, token: "")
+    end
+
+    test "a token only in config is used" do
+      Application.put_env(:ex_gram, :token, "CONFIG_TOKEN")
+
+      start_bot!()
+
+      assert ExGram.Token.fetch(bot: TokenBot.name()) == "CONFIG_TOKEN"
+    end
+
+    test "the token option wins over the configured one" do
+      Application.put_env(:ex_gram, :token, "CONFIG_TOKEN")
+
+      start_bot!(token: "OPTION_TOKEN")
+
+      assert ExGram.Token.fetch(bot: TokenBot.name()) == "OPTION_TOKEN"
+    end
+
+    defp start_bot!(opts \\ []) do
+      start_supervised!({TokenBot, Keyword.merge([method: :noup, get_me: false], opts)})
+    end
+  end
+
   # --- Bot Init Hooks ---
 
   describe "on_bot_init hooks" do

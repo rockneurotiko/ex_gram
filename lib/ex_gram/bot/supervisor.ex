@@ -10,6 +10,11 @@ defmodule ExGram.Bot.Supervisor do
 
   The supervisor refuses to start when no HTTP adapter can be used, returning
   `{:error, %ExGram.Error{}}` instead of letting the first API call fail.
+
+  The same happens when no bot token can be found. The token is read from the `token:`
+  option of the bot and then from `config :ex_gram, token: ...`, with `nil` and the empty
+  string both counting as absent. A token in the option wins over one in the config, which
+  lets a single application run several bots and still keep one configured default.
   """
   alias ExGram.Dispatcher
 
@@ -24,15 +29,12 @@ defmodule ExGram.Bot.Supervisor do
   end
 
   def start_link(opts, module) do
-    case ExGram.Adapter.resolve(opts) do
-      {:ok, _adapter} ->
-        supervisor_name = opts[:name] || Module.concat(module, Supervisor)
-        params = Keyword.put(opts, :module, module)
-        Supervisor.start_link(__MODULE__, params, name: supervisor_name)
-
-      {:error, error} ->
-        # A supervisor init/1 cannot return an error, so the adapter is checked before starting.
-        {:error, error}
+    # A supervisor init/1 cannot return an error, so the configuration is checked before starting.
+    with {:ok, _adapter} <- ExGram.Adapter.resolve(opts),
+         {:ok, token} <- resolve_token(opts) do
+      supervisor_name = opts[:name] || Module.concat(module, Supervisor)
+      params = opts |> Keyword.put(:token, token) |> Keyword.put(:module, module)
+      Supervisor.start_link(__MODULE__, params, name: supervisor_name)
     end
   end
 
@@ -58,6 +60,25 @@ defmodule ExGram.Bot.Supervisor do
       ]
 
     Supervisor.init(children, strategy: :one_for_one)
+  end
+
+  defp resolve_token(opts) do
+    sources = [Keyword.get(opts, :token), ExGram.Config.get(:ex_gram, :token)]
+
+    case Enum.find(sources, &(&1 not in [nil, ""])) do
+      nil ->
+        {:error,
+         %ExGram.Error{
+           code: :missing_token,
+           message:
+             "No bot token was found. Pass it with the token: option of the bot, like " <>
+               "{MyBot, [method: :polling, token: \"...\"]}, or set it with " <>
+               "config :ex_gram, token: \"...\". A nil token and an empty string count as absent."
+         }}
+
+      token ->
+        {:ok, token}
+    end
   end
 
   defp updates_worker(nil), do: raise("No updates method received, try with :polling or your custom module")
