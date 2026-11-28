@@ -97,4 +97,43 @@ defmodule ExGram.ErrorsTest do
       assert %{method: "sendMessage", parameters: [], bot: :errors_test_bot} = metadata
     end
   end
+
+  describe "rate limit retry hint" do
+    test "carries the retry hint of a flood control response" do
+      error =
+        ExGram.Error.from_api_response(%{
+          ok: false,
+          error_code: 429,
+          description: "Too Many Requests: retry after 30",
+          parameters: %{retry_after: 30}
+        })
+
+      assert %ExGram.Error{code: 429, message: "Too Many Requests: retry after 30", retry_after: 30} = error
+      assert error.metadata == %{parameters: %{retry_after: 30}}
+    end
+
+    test "has no retry hint when the response has no parameters" do
+      error = ExGram.Error.from_api_response(%{ok: false, error_code: 403, description: "Forbidden"})
+
+      assert %ExGram.Error{code: 403, message: "Forbidden", retry_after: nil} = error
+      assert error.metadata == %{parameters: []}
+    end
+
+    test "has no retry hint when the parameters ask for something else" do
+      error =
+        ExGram.Error.from_api_response(%{
+          ok: false,
+          error_code: 400,
+          description: "Bad Request: group chat was upgraded",
+          parameters: %{migrate_to_chat_id: -1_004_123_456_789}
+        })
+
+      assert %ExGram.Error{retry_after: nil} = error
+      assert error.metadata == %{parameters: %{migrate_to_chat_id: -1_004_123_456_789}}
+    end
+
+    test "defaults to no retry hint" do
+      assert %ExGram.Error{retry_after: nil} = %ExGram.Error{}
+    end
+  end
 end

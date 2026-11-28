@@ -55,12 +55,8 @@ if Code.ensure_loaded?(Tesla) do
       {:ok, body}
     end
 
-    defp handle_result({:ok, %{body: %{ok: false, description: description, error_code: error_code} = body}}) do
-      parameters = maybe_error_parameters(body)
-
-      error = %ExGram.Error{code: error_code, message: description, metadata: %{parameters: parameters}}
-
-      {:error, error}
+    defp handle_result({:ok, %{body: %{ok: false} = body}}) do
+      {:error, ExGram.Error.from_api_response(body)}
     end
 
     defp handle_result({:ok, %{body: body}}) do
@@ -70,15 +66,6 @@ if Code.ensure_loaded?(Tesla) do
     defp handle_result({:error, reason}) do
       {:error, %ExGram.Error{code: reason, message: "transport error: #{inspect(reason)}"}}
     end
-
-    defp maybe_error_parameters(%{parameters: parameters}) do
-      case ExGram.Cast.cast(parameters, {:array, ExGram.Model.ResponseParameters}) do
-        {:ok, parameters} -> parameters
-        _ -> []
-      end
-    end
-
-    defp maybe_error_parameters(_), do: []
 
     defp encode_body(body) when is_map(body) do
       Map.new(body, fn {key, value} -> {key, ExGram.Adapter.encode(value)} end)
