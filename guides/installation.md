@@ -9,7 +9,7 @@ Add `ex_gram` and `jason` to your `mix.exs` dependencies:
 ```elixir
 def deps do
   [
-    {:ex_gram, "~> 0.65"},
+    {:ex_gram, "~> 0.72"},
     {:jason, ">= 1.0.0"},
     # HTTP Adapter (see below)
   ]
@@ -22,6 +22,9 @@ After adding dependencies, run:
 mix deps.get
 ```
 
+Configuration goes in `config/config.exs`. A project made with `mix new --sup` has no config
+directory yet: create the file with `import Config` at the top.
+
 ## HTTP Adapter
 
 ExGram requires an HTTP adapter to communicate with the Telegram Bot API. Choose one of the following options.
@@ -33,7 +36,7 @@ The [Req](https://hexdocs.pm/req) adapter is the simplest to set up and is recom
 **Add to deps:**
 
 ```elixir
-{:req, "~> 0.5"}
+{:req, "~> 0.6.1 or ~> 0.7"}
 ```
 
 **Add to config:**
@@ -50,7 +53,7 @@ config :ex_gram, adapter: ExGram.Adapter.Req
 
 ```elixir
 {:tesla, "~> 1.16"},
-{:hackney, "~> 3.2"}  # Default client
+{:hackney, "~> 1.20 or ~> 4.0"}  # Default client
 ```
 
 **Add to config:**
