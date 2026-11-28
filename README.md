@@ -120,18 +120,13 @@ defmodule MyApp.Bot do
 end
 ```
 
-Add to your supervision tree:
+Add `ExGram` and your bot to the `children` list in `lib/my_app/application.ex`:
 
 ```elixir
-# lib/my_app/application.ex
-def start(_type, _args) do
-  children = [
-    ExGram,
-    {MyApp.Bot, [method: :polling, token: "YOUR_BOT_TOKEN"]}
-  ]
-
-  Supervisor.start_link(children, strategy: :one_for_one)
-end
+children = [
+  ExGram,
+  {MyApp.Bot, [method: :polling, token: "YOUR_BOT_TOKEN"]}
+]
 ```
 
 Run your bot, replacing `YOUR_BOT_TOKEN` in the supervision tree above with the token from [@BotFather](https://t.me/botfather):
@@ -221,7 +216,7 @@ extract_message_type(context) # Message type
 
 Use ExGram as a library without the framework. An HTTP adapter is still required: install Req
 or Tesla, or configure your own, as described in the [Installation](guides/installation.md)
-guide. Without one, every call returns an `ExGram.Error` naming the missing dependency.
+guide. Without one, every call fails.
 
 Configure the token in `config/config.exs`:
 

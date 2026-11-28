@@ -82,7 +82,9 @@ end
 
 ## Configure Your Application
 
-Get your bot token from [@BotFather](https://t.me/botfather) and configure it in `config/config.exs`:
+Get your bot token from [@BotFather](https://t.me/botfather) and configure it in `config/config.exs`.
+A project made with `mix new --sup` has no `config` directory yet: create the file with `import Config`
+at the top.
 
 ```elixir
 import Config
