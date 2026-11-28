@@ -7,6 +7,9 @@ defmodule ExGram.Bot.Supervisor do
   updates from Telegram via polling, webhooks, or test mode).
 
   See the [Polling and Webhooks guide](polling-and-webhooks.md) for more details about different updates methods and the [testing guide](testing.md) for using the test updates worker in your tests.
+
+  The supervisor refuses to start when no HTTP adapter can be used, returning
+  `{:error, %ExGram.Error{}}` instead of letting the first API call fail.
   """
   alias ExGram.Dispatcher
 
@@ -21,9 +24,16 @@ defmodule ExGram.Bot.Supervisor do
   end
 
   def start_link(opts, module) do
-    supervisor_name = opts[:name] || Module.concat(module, Supervisor)
-    params = Keyword.put(opts, :module, module)
-    Supervisor.start_link(ExGram.Bot.Supervisor, params, name: supervisor_name)
+    case ExGram.Adapter.resolve([]) do
+      {:ok, _adapter} ->
+        supervisor_name = opts[:name] || Module.concat(module, Supervisor)
+        params = Keyword.put(opts, :module, module)
+        Supervisor.start_link(__MODULE__, params, name: supervisor_name)
+
+      {:error, error} ->
+        # A supervisor init/1 cannot return an error, so the adapter is checked before starting.
+        {:error, error}
+    end
   end
 
   def init(opts) do

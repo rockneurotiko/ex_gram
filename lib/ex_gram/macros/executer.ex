@@ -9,11 +9,6 @@ defmodule ExGram.Macros.Executer do
 
   # credo:disable-for-next-line
   def execute_method(name, verb, body, file_parameters, returned_type, ops, method_ops, mandatory_types, optional_types) do
-    adapter =
-      Keyword.get_lazy(ops, :adapter, fn ->
-        ExGram.Config.get(:ex_gram, :adapter, ExGram.Adapter.Tesla)
-      end)
-
     token = ExGram.Token.fetch(ops)
 
     debug = Keyword.get(ops, :debug, false)
@@ -23,7 +18,8 @@ defmodule ExGram.Macros.Executer do
         ExGram.Config.get(:ex_gram, :check_params, true)
       end)
 
-    with {:token, token} when is_binary(token) <- {:token, token},
+    with {:adapter, {:ok, adapter}} <- {:adapter, ExGram.Adapter.resolve(ops)},
+         {:token, token} when is_binary(token) <- {:token, token},
          {:params, :ok} <-
            {:params, check_params(check_params?, mandatory_types, body, method_ops, optional_types)} do
       path = build_path(token, name)
@@ -69,6 +65,9 @@ defmodule ExGram.Macros.Executer do
           :erlang.raise(kind, reason, __STACKTRACE__)
       end
     else
+      {:adapter, {:error, error}} ->
+        with_method({:error, error}, name, Keyword.get(ops, :bot))
+
       {:token, _} ->
         message =
           ~s(No token available in the request, make sure you have the token setup on the config or you used the parameter "token" or "bot" correctly)

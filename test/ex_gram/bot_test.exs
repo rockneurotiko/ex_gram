@@ -1,5 +1,7 @@
 defmodule ExGram.BotTest do
-  use ExUnit.Case, async: true
+  # Adapter resolution reads the code server, and the tests below take the adapter beams off
+  # the code path, so this module cannot run next to other tests.
+  use ExUnit.Case, async: false
   use ExGram.Test
 
   import ExGram.TestHelpers
@@ -1022,6 +1024,107 @@ defmodule ExGram.BotTest do
       assert body1[:text] == "First message"
       assert body2[:text] == "Second message"
       assert body3[:text] == "Third message"
+    end
+  end
+
+  # --- Adapter Selection ---
+
+  describe "adapter selection" do
+    defmodule StubAdapter do
+      @moduledoc false
+      @behaviour ExGram.Adapter
+
+      @impl ExGram.Adapter
+      def request(_verb, _path, _body, _opts), do: {:ok, %{ok: true, result: true}}
+    end
+
+    defmodule AdapterlessBot do
+      @moduledoc false
+      use ExGram.Bot, name: :adapterless_bot
+    end
+
+    setup do
+      configured = Application.get_env(:ex_gram, :adapter)
+      Application.delete_env(:ex_gram, :adapter)
+
+      on_exit(fn ->
+        if configured do
+          Application.put_env(:ex_gram, :adapter, configured)
+        else
+          Application.delete_env(:ex_gram, :adapter)
+        end
+      end)
+
+      :ok
+    end
+
+    test "Req is used when Tesla is not loaded" do
+      without_loaded([Tesla], fn ->
+        refute Code.ensure_loaded?(Tesla)
+        assert {:ok, ExGram.Adapter.Req} = ExGram.Adapter.resolve([])
+      end)
+    end
+
+    test "Req wins when both adapters are loaded" do
+      assert Code.ensure_loaded?(Req) and Code.ensure_loaded?(Tesla)
+      assert {:ok, ExGram.Adapter.Req} = ExGram.Adapter.resolve([])
+    end
+
+    test "a configured adapter is used whatever is loaded" do
+      Application.put_env(:ex_gram, :adapter, StubAdapter)
+
+      assert {:ok, StubAdapter} = ExGram.Adapter.resolve([])
+    end
+
+    test "an adapter passed to the call wins over the configured one" do
+      Application.put_env(:ex_gram, :adapter, ExGram.Adapter.Tesla)
+
+      assert {:ok, StubAdapter} = ExGram.Adapter.resolve(adapter: StubAdapter)
+    end
+
+    test "a bot refuses to start when no adapter is usable" do
+      without_loaded([Req, Tesla], fn ->
+        refute Code.ensure_loaded?(Req) or Code.ensure_loaded?(Tesla)
+
+        assert {:error, %ExGram.Error{code: :no_adapter, message: message}} =
+                 AdapterlessBot.start_link(method: :noup)
+
+        assert message =~ "ExGram.Adapter.Req"
+        assert message =~ "ExGram.Adapter.Tesla"
+        assert message =~ "ExGram.Adapter.Req when Req is loaded"
+        assert message =~ "ExGram.Adapter.Tesla when Tesla is loaded"
+      end)
+    end
+
+    test "a send with no usable adapter returns an error instead of raising" do
+      without_loaded([Req, Tesla], fn ->
+        assert {:error, %ExGram.Error{code: :no_adapter, metadata: %{method: "sendMessage"}}} =
+                 ExGram.send_message(123, "Hello")
+      end)
+    end
+
+    # The adapter modules only exist when their dependency was present at compile time, so the
+    # way to test a machine without them is to take their beams off the code path.
+    defp without_loaded(modules, fun) do
+      dirs =
+        modules
+        |> Enum.map(&:code.which/1)
+        |> Enum.reject(&(&1 in [:non_existing, :preloaded]))
+        |> Enum.map(&(&1 |> to_string() |> Path.dirname() |> String.to_charlist()))
+        |> Enum.uniq()
+
+      Enum.each(dirs, &:code.del_path/1)
+
+      Enum.each(modules, fn module ->
+        :code.purge(module)
+        :code.delete(module)
+      end)
+
+      try do
+        fun.()
+      after
+        Enum.each(dirs, &:code.add_patha/1)
+      end
     end
   end
 
