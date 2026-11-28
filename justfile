@@ -47,8 +47,12 @@ audit: deps-audit hex-audit
 # step of its own is the recompile without optional dependencies. Dialyzer is run
 # without --format github, which changes how findings print, not what is checked.
 #
+# The workflow exports MIX_ENV=test, so this recipe does too: test/support is only on
+# the compile path in that env, and dialyzer would skip it in dev.
+#
 # Every step the CI workflow runs, in its order, stopping at the first failure.
 [group('lint')]
+[env('MIX_ENV', 'test')]
 ci: deps
     mix deps.compile
     mix format --check-formatted
@@ -59,5 +63,6 @@ ci: deps
     mix deps.audit --ignore-file .mix_audit_ignore
     mix hex.audit
 
+# The same set as ci, under the name the docs and habit reach for.
 [group('lint')]
 lint: ci
