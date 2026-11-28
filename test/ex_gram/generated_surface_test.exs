@@ -1,16 +1,15 @@
 defmodule ExGram.GeneratedSurfaceTest do
   use ExUnit.Case, async: true
 
-  alias ExGram.Macros.Helpers
-
-  @generated_file "lib/ex_gram.ex"
+  @generated_file Path.expand("../../lib/ex_gram.ex", __DIR__)
+  @start_marker "# START AUTO GENERATED"
+  @end_marker "# END AUTO GENERATED"
   @expected_methods 194
   @expected_models 396
   @expected_unions 29
 
   setup_all do
-    %{methods: methods, models: models, unions: unions} = declarations()
-    %{methods: methods, models: models, unions: unions}
+    declarations()
   end
 
   test "the generated region declares the expected number of methods, models and unions", %{
@@ -19,16 +18,15 @@ defmodule ExGram.GeneratedSurfaceTest do
     unions: unions
   } do
     assert length(methods) == @expected_methods
-    assert length(models) == @expected_models
+    assert models == @expected_models
     assert unions == @expected_unions
   end
 
   test "every declared method and its bang twin is exported", %{methods: methods} do
     exported = ExGram.__info__(:functions)
 
-    for {name, arity} <- methods do
-      assert {name, arity} in exported
-      assert {:"#{name}!", arity} in exported
+    for {name, arity} <- methods, name <- [name, :"#{name}!"], arity <- [arity, arity - 1] do
+      assert {name, arity} in exported, "#{name}/#{arity} is not exported by ExGram"
     end
   end
 
@@ -40,12 +38,12 @@ defmodule ExGram.GeneratedSurfaceTest do
       |> File.read!()
       |> generated_region()
       |> Code.string_to_quoted!()
-      |> Macro.prewalk({[], [], 0}, fn
+      |> Macro.prewalk({[], 0, 0}, fn
         {:method, _, [_, name, params, _, _]} = node, {methods, models, unions} ->
           {node, {[{method_name(name), arity(params)} | methods], models, unions}}
 
-        {:model, _, [name, _, _]} = node, {methods, models, unions} ->
-          {node, {methods, [model_name(name) | models], unions}}
+        {:model, _, [_, _, _]} = node, {methods, models, unions} ->
+          {node, {methods, models + 1, unions}}
 
         {:union_type, _, _} = node, {methods, models, unions} ->
           {node, {methods, models, unions + 1}}
@@ -58,19 +56,18 @@ defmodule ExGram.GeneratedSurfaceTest do
   end
 
   defp generated_region(source) do
-    [_, after_start] = String.split(source, "# START AUTO GENERATED")
-    [region, _] = String.split(after_start, "# END AUTO GENERATED")
-    region
+    case String.split(source, [@start_marker, @end_marker]) do
+      [_, region, _] -> region
+      _ -> flunk("#{@generated_file} has no #{@start_marker} / #{@end_marker} fence")
+    end
   end
 
   defp method_name(name), do: name |> Macro.underscore() |> String.to_atom()
 
-  defp model_name({:__aliases__, _, parts}), do: List.last(parts)
+  # `method/5` takes the mandatory parameters plus an `options \\ []`, so each name is
+  # exported at that arity and at the one below it.
+  defp arity(params), do: Enum.count(params, &(not optional?(&1))) + 1
 
-  # Same rule as the `method/5` macro: one arity for the mandatory parameters plus
-  # the options list.
-  defp arity(params) do
-    {mandatory, _body} = params |> Helpers.analyze_params() |> Helpers.mandatory_parameters()
-    length(mandatory) + 1
-  end
+  defp optional?({:{}, _, [_, _, _, :optional]}), do: true
+  defp optional?(_param), do: false
 end
