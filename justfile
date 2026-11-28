@@ -66,3 +66,69 @@ ci: deps
 # The same set as ci, under the name the docs and habit reach for.
 [group('lint')]
 lint: ci
+
+# Bumps the minor version in mix.exs, promotes the unreleased changelog section to a
+# released heading, commits, tags and publishes. The project is pre-1.0, so the minor
+# number is the release unit and the patch number restarts at zero.
+#
+# Refuses on a dirty working tree and when the changelog has nothing under
+# `## Unreleased`, in both the real run and the dry run: a release plan taken from a
+# tree full of unrelated edits is not the plan that would ship. The dry run reads the
+# version, the changelog and the working tree, so it needs no network.
+#
+# Publishing is the last step and is not forced, so hex asks for confirmation before
+# it uploads. A publish that fails leaves the release commit and tag in place; delete
+# the tag before retrying.
+#
+# Release the unreleased work: bump, promote the changelog, commit, tag, publish.
+[group('release')]
+release *args="":
+    #!/bin/sh
+    set -eu
+
+    case "{{ args }}" in
+        "") ;;
+        --dry-run) dry_run=1 ;;
+        *) echo "usage: just release [--dry-run]" >&2; exit 2 ;;
+    esac
+
+    changelog=CHANGELOG.md
+
+    if [ -n "$(git status --porcelain)" ]; then
+        echo "refusing: the working tree is dirty" >&2
+        exit 1
+    fi
+
+    version=$(sed -n 's/^  @version "\(.*\)"$/\1/p' mix.exs)
+    next=$(echo "$version" | awk -F. '{ print $1 "." ($2 + 1) ".0" }')
+
+    if [ -z "$(awk '/^## Unreleased$/ { inside = 1; next } inside && /^## / { exit } inside' "$changelog" | tr -d '[:space:]')" ]; then
+        echo "refusing: $changelog has no entries under ## Unreleased" >&2
+        exit 1
+    fi
+
+    echo "version:   $version -> $next (mix.exs)"
+    echo "changelog: promote the unreleased entries to ## [$next] ($changelog)"
+    echo "commit:    Release $next"
+    echo "tag:       $next"
+    echo "publish:   mix hex.publish"
+
+    if [ -n "${dry_run:-}" ]; then
+        echo "dry run: nothing was changed"
+        exit 0
+    fi
+
+    sed "s/^  @version \"$version\"$/  @version \"$next\"/" mix.exs > mix.exs.tmp
+    mv mix.exs.tmp mix.exs
+
+    awk -v ver="$next" '
+        /^## Unreleased$/ { print; print ""; print "## [" ver "]"; skip = 1; next }
+        skip && /^$/ { skip = 0; next }
+        { skip = 0; print }
+    ' "$changelog" > "$changelog.tmp"
+    mv "$changelog.tmp" "$changelog"
+
+    git add mix.exs "$changelog"
+    git commit -m "Release $next"
+    git tag "$next"
+    mix hex.publish
