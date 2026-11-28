@@ -40,10 +40,24 @@ hex-audit:
 [parallel]
 audit: deps-audit hex-audit
 
-[private]
-[parallel]
+# The workflow gates format, credo, dialyzer and both audits on matrix.run_linters, so
+# only the newest toolchain runs them. Locally there is one toolchain, so this recipe
+# runs every step: the strict equivalent of a full CI run, not a subset. The project is
+# compiled by the dialyzer and test steps exactly as in the workflow; the only compile
+# step of its own is the recompile without optional dependencies. Dialyzer is run
+# without --format github, which changes how findings print, not what is checked.
+#
+# Every step the CI workflow runs, in its order, stopping at the first failure.
 [group('lint')]
-lint-checks: (format "--check-formatted") credo dialyzer
+ci: deps
+    mix deps.compile
+    mix format --check-formatted
+    mix credo
+    mix dialyzer
+    mix test --warnings-as-errors
+    mix compile --force --warnings-as-errors --no-optional-deps
+    mix deps.audit --ignore-file .mix_audit_ignore
+    mix hex.audit
 
 [group('lint')]
-lint: compile lint-checks
+lint: ci
