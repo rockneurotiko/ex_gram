@@ -90,8 +90,9 @@ supervisor refuses to start and returns an `ExGram.Error` naming both.
 The `token:` option is what [Multiple Bots](multiple-bots.md) uses to give each bot its own
 token. A single bot reads the application key, which is set in two places: one for
 development, one for production. Both take the token from `BOT_TOKEN`, so the variable has to
-be exported wherever the project runs, `mix test` and CI included: the supervision tree
-starts the bot there as well.
+be present wherever the project runs, `test` and CI included: the supervision tree starts the
+bot there as well. Give the bot `method: :test` there, with any non-empty value in
+`BOT_TOKEN`, so a test run does not poll Telegram; [Testing](testing.md) has the setup.
 
 ### Development
 
@@ -117,8 +118,8 @@ export BOT_TOKEN="123456:your-development-token"
 
 `config/runtime.exs` runs at boot, before the application starts, in development and in a
 release alike. It sets the same `:ex_gram, :token` key and overrides what the compiled
-config holds, and it reads the variable eagerly, so a missing token stops the boot instead
-of starting a bot that polls forever.
+config holds, and it reads the variable eagerly, so a missing token stops the boot and names
+the variable, instead of surfacing later at the first call.
 
 ```elixir
 # config/runtime.exs

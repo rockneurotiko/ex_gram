@@ -141,9 +141,11 @@ import Config
 config :ex_gram, token: System.fetch_env!("BOT_TOKEN")
 ```
 
-That file is evaluated for every environment, `test` included, so `BOT_TOKEN` needs to be
-exported for `mix test` and for CI too or the project cannot boot. Start the bot with the
-token from [@BotFather](https://t.me/botfather) in `BOT_TOKEN`:
+That file is evaluated for every environment, `test` included, so `BOT_TOKEN` needs a value
+for `mix test` and for CI too or the project cannot boot. Tests that start the bot give it
+`method: :test` and the test adapter, as the [Testing](guides/testing.md) guide shows, so a
+test run does not poll Telegram. Start the bot with the token from
+[@BotFather](https://t.me/botfather) in `BOT_TOKEN`:
 
 ```bash
 export BOT_TOKEN="YOUR_BOT_TOKEN"
@@ -233,7 +235,7 @@ Use ExGram as a library without the framework. An HTTP adapter is still required
 or Tesla, or configure your own, as described in the [Installation](guides/installation.md)
 guide. Without one, every call fails.
 
-Every method takes the token itself, so there is no bot process and no config to set up:
+Every method takes the token itself, so there is no bot process to start:
 
 ```elixir
 token = System.fetch_env!("BOT_TOKEN")
@@ -242,18 +244,8 @@ ExGram.send_photo(chat_id, {:file, "photo.jpg"}, token: token)
 ExGram.get_me(token: token)
 ```
 
-To set it once for every call, put the name of the variable in `config/config.exs`:
-
-```elixir
-# config/config.exs
-import Config
-
-config :ex_gram, token: {:system, "BOT_TOKEN"}
-```
-
-The token is read from the environment when a call needs it. That file is committed and
-compiled into every release, so it holds the variable name and never the token itself; a
-literal `token: "..."` written there ships with the source.
+With the token configured as above, a call can leave it out: `ExGram.get_me()` reads the
+`:ex_gram, :token` key.
 
 All methods return `{:ok, result} | {:error, ExGram.Error.t()}` and have bang variants:
 
@@ -306,8 +298,8 @@ See the [Sending Messages](guides/sending-messages.md) guide for a complete refe
 
 Companion libraries that extend ExGram. If you have a library that extends ExGram feel free to open a discussion to add it here:
 
-- **[ExGram Router](https://hex.pm/packages/ex_gram_router)** — A declarative routing DSL that replaces `handle/2` pattern-match chains with composable `scope`/`filter`/`handle` blocks. Includes built-in filters for commands, text, callback queries, and more, plus mix tasks for inspecting your bot's route tree. See the [Router guide](guides/router.md).
-- **[ExGram FSM](https://hex.pm/packages/ex_gram_fsm)** — Finite state machine conversation management with named flows, validated transitions, pluggable storage backends, and automatic ExGram.Router integration. See the [FSM guide](guides/fsm.md).
+- **[ExGram Router](https://hex.pm/packages/ex_gram_router)** - A declarative routing DSL that replaces `handle/2` pattern-match chains with composable `scope`/`filter`/`handle` blocks. Includes built-in filters for commands, text, callback queries, and more, plus mix tasks for inspecting your bot's route tree. See the [Router guide](guides/router.md).
+- **[ExGram FSM](https://hex.pm/packages/ex_gram_fsm)** - Finite state machine conversation management with named flows, validated transitions, pluggable storage backends, and automatic ExGram.Router integration. See the [FSM guide](guides/fsm.md).
 
 ## Contributing
 
