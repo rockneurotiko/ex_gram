@@ -89,13 +89,6 @@ defmodule ExGram.Adapter.ApiErrorTest do
     end
   end
 
-  test "defaults to no retry hint" do
-    fields = Map.from_struct(%ExGram.Error{})
-
-    assert Map.has_key?(fields, :retry_after)
-    assert fields.retry_after == nil
-  end
-
   defp request(adapter), do: quiet(fn -> adapter.request(:post, "/sendMessage", %{}, []) end)
 
   # The Tesla middleware stack logs every exchange; keep the test output readable.

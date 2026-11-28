@@ -18,6 +18,9 @@ defmodule ExGram.Error do
   @doc """
   Builds the error for a response in which the Bot API reported `ok: false`.
 
+  Both `error_code` and `description` must be present; a body without them is not a
+  Bot API error, and the adapters report a status mismatch instead.
+
   `parameters` keeps the raw Bot API parameters in `metadata` and
   `retry_after` is lifted out of them so a rate-limited caller does not have to
   dig through the map.
