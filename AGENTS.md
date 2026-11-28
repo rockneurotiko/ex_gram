@@ -23,9 +23,10 @@ CI runs `mix format --check-formatted`, `mix credo`, `mix dialyzer`,
 (`mix compile --force --warnings-as-errors --no-optional-deps`) and two dependency audits
 (`mix deps.audit --ignore-file .mix_audit_ignore`, `mix hex.audit`).
 
-`just lint` is the single command that covers the lint half: compile with warnings as
-errors, format check, credo and dialyzer. `just test` covers the test half. There is no
-single recipe for both yet, so run the two and never report a green run you did not make.
+`just ci` is the single command that runs what CI enforces: dependency compile, format
+check, credo, dialyzer, the tests, the recompile without optional dependencies and both
+dependency audits, in CI order, stopping at the first failure with its exit code.
+`just lint` is an alias for it. Never report a green run you did not make with it.
 
 ## Documentation
 
