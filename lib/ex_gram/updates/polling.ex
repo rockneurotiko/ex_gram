@@ -8,16 +8,23 @@ defmodule ExGram.Updates.Polling do
   Automatically deletes any existing webhook on startup (configurable with
   `:delete_webhook` option).
 
+  A rate-limited request waits the `retry_after` hint before asking again, and an
+  authentication error stops this worker instead of retrying with a token the Bot API
+  has already rejected.
+
   Configured with `config :ex_gram, updates: ExGram.Updates.Polling, polling: [...]`.
 
   See the [Polling and Webhooks guide](polling-and-webhooks.md) for more details.
   """
 
-  use GenServer
+  # :transient so the stop on an authentication error is not restarted by the supervisor.
+  use GenServer, restart: :transient
 
   require Logger
 
   @polling_timeout 100
+  @rate_limit_code 429
+  @authentication_code 401
 
   def start_link(%{bot: bot, token: token} = opts) do
     opts = Map.drop(opts, [:bot, :token])
@@ -47,19 +54,29 @@ defmodule ExGram.Updates.Polling do
 
   def handle_info(:timeout, state), do: handle_info({:fetch, :update_id}, state)
 
-  def handle_info({:fetch, :update_id}, {bot, token, uid, opts}) do
+  def handle_info({:fetch, :update_id}, {bot, token, uid, opts} = state) do
     start_meta = %{bot: bot}
     start_time = ExGram.Telemetry.start(:polling, start_meta)
 
     try do
-      updates = get_updates(token, uid, opts)
-      send_updates(updates, bot)
+      case get_updates(token, uid, opts) do
+        {:ok, updates} ->
+          send_updates(updates, bot)
 
-      nid = next_pid(uid, updates)
+          nid = next_pid(uid, updates)
 
-      ExGram.Telemetry.stop(:polling, start_time, %{bot: bot, updates_count: length(updates)})
+          ExGram.Telemetry.stop(:polling, start_time, %{bot: bot, updates_count: length(updates)})
 
-      {:noreply, {bot, token, nid, opts}, @polling_timeout}
+          {:noreply, {bot, token, nid, opts}, @polling_timeout}
+
+        {:error, %ExGram.Error{code: @authentication_code} = error} ->
+          ExGram.Telemetry.stop(:polling, start_time, %{bot: bot, updates_count: 0})
+          {:stop, {:shutdown, {:authentication_failed, error.code}}, state}
+
+        {:error, %ExGram.Error{} = error} ->
+          ExGram.Telemetry.stop(:polling, start_time, %{bot: bot, updates_count: 0})
+          {:noreply, state, retry_delay(error)}
+      end
     rescue
       e ->
         ExGram.Telemetry.exception(:polling, start_time, :error, e, __STACKTRACE__, start_meta)
@@ -88,14 +105,21 @@ defmodule ExGram.Updates.Polling do
       |> Keyword.put(:token, token)
 
     try do
-      ExGram.get_updates!(opts)
+      {:ok, ExGram.get_updates!(opts)}
     rescue
       e in ExGram.Error ->
         formatted_error = Exception.format(:error, e, __STACKTRACE__)
         Logger.error("[ExGram] Error fetching updates: #{formatted_error}")
-        []
+        {:error, e}
     end
   end
+
+  # Anything that is not a rate limit carrying a wait hint keeps the normal cadence,
+  # so transient network failures are retried as fast as the polling interval allows.
+  defp retry_delay(%ExGram.Error{code: @rate_limit_code, retry_after: seconds})
+       when is_integer(seconds) and seconds >= 0, do: seconds * 1000
+
+  defp retry_delay(_error), do: @polling_timeout
 
   defp send_updates(updates, bot) do
     Enum.map(updates, &GenServer.call(bot, {:update, &1}))
