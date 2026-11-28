@@ -129,10 +129,10 @@ children = [
 ]
 ```
 
-The bot reads its token from the `:ex_gram, :token` key. `config/config.exs` is committed and
-compiled into every release, so the value there is a placeholder; the real token comes from
-the environment. Create `config/runtime.exs`, which lands it on the same key when the
-application boots:
+The bot reads its token from the `:ex_gram, :token` key. `config/config.exs` is committed
+and compiled into every release, so a token written there travels with the source. Set the
+key in `config/runtime.exs` instead: it runs at boot and overrides what the compiled config
+holds.
 
 ```elixir
 # config/runtime.exs
@@ -141,7 +141,9 @@ import Config
 config :ex_gram, token: System.fetch_env!("BOT_TOKEN")
 ```
 
-Start the bot with the token from [@BotFather](https://t.me/botfather) in `BOT_TOKEN`:
+That file is evaluated for every environment, `test` included, so `BOT_TOKEN` needs to be
+exported for `mix test` and for CI too or the project cannot boot. Start the bot with the
+token from [@BotFather](https://t.me/botfather) in `BOT_TOKEN`:
 
 ```bash
 export BOT_TOKEN="YOUR_BOT_TOKEN"
@@ -231,24 +233,27 @@ Use ExGram as a library without the framework. An HTTP adapter is still required
 or Tesla, or configure your own, as described in the [Installation](guides/installation.md)
 guide. Without one, every call fails.
 
-Configure the token in `config/config.exs`:
+Every method takes the token itself, so there is no bot process and no config to set up:
+
+```elixir
+token = System.fetch_env!("BOT_TOKEN")
+
+ExGram.send_photo(chat_id, {:file, "photo.jpg"}, token: token)
+ExGram.get_me(token: token)
+```
+
+To set it once for every call, put the name of the variable in `config/config.exs`:
 
 ```elixir
 # config/config.exs
 import Config
 
-config :ex_gram, token: "YOUR_TOKEN"
+config :ex_gram, token: {:system, "BOT_TOKEN"}
 ```
 
-Then call the methods from anywhere:
-
-```elixir
-ExGram.send_photo(chat_id, {:file, "photo.jpg"})
-ExGram.get_me()
-
-# Or you can pass the token directly
-ExGram.send_message(chat_id, "Hello!", token: "YOUR_TOKEN")
-```
+The token is read from the environment when a call needs it. That file is committed and
+compiled into every release, so it holds the variable name and never the token itself; a
+literal `token: "..."` written there ships with the source.
 
 All methods return `{:ok, result} | {:error, ExGram.Error.t()}` and have bang variants:
 

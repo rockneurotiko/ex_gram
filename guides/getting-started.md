@@ -82,32 +82,43 @@ end
 
 ## Configure Your Application
 
-Get your bot token from [@BotFather](https://t.me/botfather). The bot looks for it in the
-`token:` option of the bot first, then in the `:ex_gram, :token` application config. Only a
-non-empty string counts, so `nil` and `""` are treated as missing. When neither place has a
-token the supervisor refuses to start and returns an `ExGram.Error` that names both places.
+Get your bot token from [@BotFather](https://t.me/botfather). The bot takes it from the
+`token:` option of the bot if it has one, then from `config :ex_gram, token: ...`. Only a
+non-empty string counts, so `nil` and `""` are missing. When neither place has a token the
+supervisor refuses to start and returns an `ExGram.Error` naming both.
 
-There are two ways to set it: one for development, one for production.
+The `token:` option is what [Multiple Bots](multiple-bots.md) uses to give each bot its own
+token. A single bot reads the application key, which is set in two places: one for
+development, one for production. Both take the token from `BOT_TOKEN`, so the variable has to
+be exported wherever the project runs, `mix test` and CI included: the supervision tree
+starts the bot there as well.
 
 ### Development
 
-The key the bot reads lives in `config/config.exs`. A project made with `mix new --sup` has
-no `config` directory yet: create the file with `import Config` at the top.
+A project made with `mix new --sup` has no `config` directory yet: create the file with
+`import Config` at the top, and read the token from the environment there.
 
 ```elixir
 # config/config.exs
 import Config
 
-config :ex_gram, token: "YOUR_BOT_TOKEN_HERE"
+config :ex_gram, token: {:system, "BOT_TOKEN"}
 ```
 
-That file is committed and its value is compiled into every release, so what you write there
-stays a placeholder. The real token reaches the bot from the environment when it boots.
+The value is read from the environment at runtime, so the file holds the name of the variable
+and nothing else. It is committed as written: there is no secret in it. Export the token in
+the shell you start the bot from.
+
+```bash
+export BOT_TOKEN="123456:your-development-token"
+```
 
 ### Production
 
 `config/runtime.exs` runs at boot, before the application starts, in development and in a
-release alike:
+release alike. It sets the same `:ex_gram, :token` key and overrides what the compiled
+config holds, and it reads the variable eagerly, so a missing token stops the boot instead
+of starting a bot that polls forever.
 
 ```elixir
 # config/runtime.exs
@@ -116,20 +127,11 @@ import Config
 config :ex_gram, token: System.fetch_env!("BOT_TOKEN")
 ```
 
-It sets the same `:ex_gram, :token` key as `config/config.exs`, so the placeholder compiled
-from the committed file is replaced at boot and a release never uses it. Export the real
-token the same way locally:
+Give the release `BOT_TOKEN` through whatever your platform offers: a secret, an env file,
+a service unit.
 
-```bash
-export BOT_TOKEN="123456:your-real-token"
-```
-
-`System.fetch_env!/1` raises at boot when `BOT_TOKEN` is unset, so the application fails
-loudly instead of starting a bot that never receives anything.
-
-The `token:` option of the bot wins over this key. A single bot does not need it, so the
-supervision tree below leaves it out; [Multiple Bots](multiple-bots.md) uses it to give each
-bot its own token.
+`runtime.exs` is evaluated in every environment, `test` included, so it raises before a
+single test runs when `BOT_TOKEN` is unset.
 
 ## Add Bot to Supervision Tree
 
@@ -155,11 +157,11 @@ end
 **Key points:**
 - `ExGram` must be started before your bot
 - `method: :polling` - Use polling to receive updates, learn more about how to get updates [in this guide](polling-and-webhooks.md)
-- no `token:` here - the bot reads the `:ex_gram, :token` key; adding `token:` to this list overrides it for that bot
+- no `token:` here - the bot reads the application key configured above
 
 ## Run Your Bot
 
-Start your bot:
+Start your bot, in the shell where you exported `BOT_TOKEN`:
 
 ```bash
 mix run --no-halt
@@ -180,9 +182,10 @@ Now that you have a working bot:
 
 ### "No bot token was found"
 
-The supervisor started without a token. The error message names the `token:` option of the
-bot and the `:ex_gram, :token` key: set the key in `config/config.exs`, have
-`config/runtime.exs` fill it from `BOT_TOKEN`, or pass `token:` to the bot.
+The supervisor started without a token. Export `BOT_TOKEN` in the shell that starts the
+process, which is what both configurations read, or pass `token:` in the supervision tree for
+that bot, as shown in [Multiple Bots](multiple-bots.md). The error message names both places
+the bot looks.
 
 ### Bot doesn't respond
 
