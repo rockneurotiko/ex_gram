@@ -242,12 +242,12 @@ defmodule ExGram.Dispatcher do
       cnt = %{default_context(state) | update: update}
       cnt = apply_middlewares(cnt)
 
-      if !(cnt.halted || cnt.middleware_halted) do
+      if !halted?(cnt) do
         info = extract_info(cnt)
         call_handler(info, cnt, state)
       end
 
-      stop_meta = %{bot: state.name, context: cnt, halted: cnt.halted || cnt.middleware_halted}
+      stop_meta = %{bot: state.name, context: cnt, halted: halted?(cnt)}
       ExGram.Telemetry.stop(:update, start_time, stop_meta)
     rescue
       e ->
@@ -267,7 +267,7 @@ defmodule ExGram.Dispatcher do
 
     cnt = build_context_with_middlewares(state, bot_message, %{from: from})
 
-    if cnt.halted do
+    if halted?(cnt) do
       {:reply, :halted, state}
     else
       response = call_handler(bot_message, cnt, state)
@@ -280,7 +280,7 @@ defmodule ExGram.Dispatcher do
 
     cnt = build_context_with_middlewares(state, message, %{from: from})
 
-    if cnt.halted do
+    if halted?(cnt) do
       {:reply, :halted, state}
     else
       response = call_handler(message, cnt, state)
@@ -299,7 +299,7 @@ defmodule ExGram.Dispatcher do
     message = {:cast, msg}
     cnt = build_context_with_middlewares(state, message)
 
-    if !cnt.halted do
+    if !halted?(cnt) do
       call_handler(message, cnt, state)
     end
 
@@ -312,12 +312,17 @@ defmodule ExGram.Dispatcher do
     cnt = %{default_context(state) | message: message}
     cnt = apply_middlewares(cnt)
 
-    if !cnt.halted do
+    if !halted?(cnt) do
       call_handler(message, cnt, state)
     end
 
     {:noreply, state}
   end
+
+  # A halt from either side stops the whole pipeline: a handler-side halt sets `halted`,
+  # `ExGram.Middleware.halt/1` sets `middleware_halted`. Every entry point asks this, so
+  # a halted request behaves the same however it arrived.
+  defp halted?(%Cnt{} = cnt), do: cnt.halted || cnt.middleware_halted
 
   @spec default_context(t()) :: Cnt.t()
   defp default_context(%__MODULE__{

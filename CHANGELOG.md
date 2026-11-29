@@ -34,6 +34,10 @@
   shape of the returned value, without echoing the value itself, instead of discarding its queued answers
   silently. The not-handled sentinel is still not warned about, and the dispatcher's return value is
   unchanged.
+- `ExGram.Middleware.halt/1` and the `halted` field now stop the handler on every entry point: updates,
+  casts, infos and `ExGram.Bot.message/2`. Before, only the update path checked `middleware_halted`, so the
+  same middleware stopped a handler for an update and let it run for the other three. A halted request still
+  sends none of the queued answers, and each entry point keeps the reply it returned before.
 
 ## [0.72.0]
 - Update the Bot API models. The new method `setMySettings` changes the bot settings that used to be

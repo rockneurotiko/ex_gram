@@ -1027,6 +1027,218 @@ defmodule ExGram.BotTest do
     end
   end
 
+  # --- Middleware Halting ---
+
+  describe "middleware halting" do
+    defmodule SignalMiddleware do
+      @moduledoc false
+      use ExGram.Middleware
+
+      def call(cnt, %{signal: signal, mode: mode}) do
+        send(cnt.extra.test_pid, {:middleware_ran, signal})
+
+        case mode do
+          :pass -> cnt
+          :halt -> halt(cnt)
+          :set_halted -> %{cnt | halted: true}
+          :queue_and_halt -> cnt |> ExGram.Dsl.answer("queued by the middleware") |> halt()
+        end
+      end
+    end
+
+    defmodule Recorder do
+      @moduledoc false
+
+      def handle(info, cnt) do
+        send(cnt.extra.test_pid, {:handler_ran, info})
+        cnt
+      end
+    end
+
+    defmodule HaltBot do
+      @moduledoc false
+      use ExGram.Bot, name: :halt_middleware_bot
+
+      middleware(SignalMiddleware, %{signal: :first, mode: :halt})
+
+      def handle(info, cnt), do: Recorder.handle(info, cnt)
+    end
+
+    defmodule HaltedBot do
+      @moduledoc false
+      use ExGram.Bot, name: :halted_field_bot
+
+      middleware(SignalMiddleware, %{signal: :first, mode: :set_halted})
+      middleware(SignalMiddleware, %{signal: :second, mode: :pass})
+
+      def handle(info, cnt), do: Recorder.handle(info, cnt)
+    end
+
+    defmodule QueueHaltBot do
+      @moduledoc false
+      use ExGram.Bot, name: :queue_halt_bot
+
+      middleware(SignalMiddleware, %{signal: :first, mode: :queue_and_halt})
+
+      def handle(info, cnt), do: Recorder.handle(info, cnt)
+    end
+
+    defp start_bot_for(context, bot_module) do
+      {bot_name, _} = ExGram.Test.start_bot(context, bot_module)
+      bot_name
+    end
+
+    # The dispatcher is registered under the bot module's own name so that the module's
+    # generated message/2 reaches this test's instance. One test per module uses this.
+    defp start_bot_under_its_name(context, bot_module) do
+      {bot_name, _} = ExGram.Test.start_bot(context, bot_module, bot_name: bot_module.name())
+      bot_name
+    end
+
+    defp send_update(bot_name) do
+      update =
+        build_update(%{
+          message: build_message(%{chat: build_chat(%{id: 123}), text: "hello"})
+        })
+
+      ExGram.Test.push_update(bot_name, update)
+    end
+
+    # A cast and an info carry no reply, so the dispatcher is asked for its state to wait
+    # until the message it is handling has been handled.
+    defp send_cast(bot_name) do
+      :ok = GenServer.cast(bot_name, :payload)
+      :sys.get_state(bot_name)
+      :ok
+    end
+
+    defp send_info(bot_name) do
+      send(Process.whereis(bot_name), :payload)
+      :sys.get_state(bot_name)
+      :ok
+    end
+
+    test "a middleware halt stops the handler for an update", context do
+      bot_name = start_bot_for(context, HaltBot)
+
+      assert :ok = send_update(bot_name)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+
+    test "the halted field stops the rest of the chain and the handler for an update", context do
+      bot_name = start_bot_for(context, HaltedBot)
+
+      assert :ok = send_update(bot_name)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:middleware_ran, :second}
+      refute_received {:handler_ran, _}
+    end
+
+    test "a middleware halt stops a queued answer from being sent for an update", context do
+      bot_name = start_bot_for(context, QueueHaltBot)
+
+      assert :ok = send_update(bot_name)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+
+    test "a middleware halt stops the handler for a cast", context do
+      bot_name = start_bot_for(context, HaltBot)
+
+      assert :ok = send_cast(bot_name)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+
+    test "the halted field stops the rest of the chain and the handler for a cast", context do
+      bot_name = start_bot_for(context, HaltedBot)
+
+      assert :ok = send_cast(bot_name)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:middleware_ran, :second}
+      refute_received {:handler_ran, _}
+    end
+
+    test "a middleware halt stops a queued answer from being sent for a cast", context do
+      bot_name = start_bot_for(context, QueueHaltBot)
+
+      assert :ok = send_cast(bot_name)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+
+    test "a middleware halt stops the handler for an info", context do
+      bot_name = start_bot_for(context, HaltBot)
+
+      assert :ok = send_info(bot_name)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+
+    test "the halted field stops the rest of the chain and the handler for an info", context do
+      bot_name = start_bot_for(context, HaltedBot)
+
+      assert :ok = send_info(bot_name)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:middleware_ran, :second}
+      refute_received {:handler_ran, _}
+    end
+
+    test "a middleware halt stops a queued answer from being sent for an info", context do
+      bot_name = start_bot_for(context, QueueHaltBot)
+
+      assert :ok = send_info(bot_name)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+
+    test "a middleware halt stops the handler for a message", context do
+      start_bot_under_its_name(context, HaltBot)
+
+      assert :halted = HaltBot.message(:origin, :payload)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+
+    test "the halted field stops the rest of the chain and the handler for a message", context do
+      start_bot_under_its_name(context, HaltedBot)
+
+      assert :halted = HaltedBot.message(:origin, :payload)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:middleware_ran, :second}
+      refute_received {:handler_ran, _}
+    end
+
+    test "a middleware halt stops a queued answer from being sent for a message", context do
+      start_bot_under_its_name(context, QueueHaltBot)
+
+      assert :halted = QueueHaltBot.message(:origin, :payload)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+  end
+
   # --- Adapter Selection ---
 
   describe "adapter selection" do
