@@ -120,9 +120,9 @@ pass `token:` instead. The struct's fields are:
 
 | Field | Type | Holds |
 | --- | --- | --- |
-| `code` | `number`, `atom` or a struct | Telegram's `error_code` when the Bot API answered, an atom for a failure that ExGram or the adapter classified, and the term the HTTP client returned when the request never got a response |
+| `code` | `number`, an `atom`, or a term from the HTTP client | Telegram's `error_code` when the Bot API answered, an atom for a failure that ExGram or the adapter classified, and the reason the HTTP client gave, untouched, when the request never got a response |
 | `message` | `any`, a `String.t()` in practice | Telegram's `description`, or the description ExGram wrote for the failure |
-| `metadata` | `any` | where the failure came from, see below; `nil` when ExGram rejected the call before sending anything |
+| `metadata` | `any` | where the failure came from, see below; `nil` when the token or the parameters were rejected before a request was built |
 | `retry_after` | `non_neg_integer()` or `nil` | the seconds of flood control that Telegram asked to wait |
 
 `Exception.message/1` renders the `message` field.
@@ -134,18 +134,28 @@ It is not the same shape for every failure:
 - **Telegram rejected the call**, meaning a body with `ok: false`, an `error_code` and a
   `description`: `%{parameters: parameters, method: "sendMessage", bot: nil}`.
   `parameters` is a map with the fields Telegram sent in the body's `parameters`, or `[]`
-  when it sent none. `retry_after` is copied out of it.
+  when it sent none. `retry_after` is copied out of it when those fields are keyed by
+  atom, which is what both shipped adapters produce because they decode JSON with atom
+  keys; an adapter that leaves string keys inside `parameters` keeps them there and
+  `retry_after` stays `nil`.
 - **No Bot API error body arrived**: `%{method: ..., bot: ...}` and no `parameters`. A
-  transport failure arrives this way, and its `code` is the reason the HTTP client gave:
-  `:econnrefused` or `:timeout` through Tesla, `%Req.TransportError{reason: :econnrefused}`
-  through Req, which is the adapter a call resolves to when Req is loaded. So do the
-  failures ExGram classifies itself, each with an atom of its own: a body that does not
-  match its status (`:response_status_not_match`), a body the adapter could not decode
-  (`:invalid_response_body`), and a call with no usable adapter (`:no_adapter`,
-  `:invalid_adapter`).
-- **ExGram rejected the call before sending**: `metadata` is `nil` and `code` is `nil`.
-  A missing token and a parameter of the wrong type are reported like this. A call with
-  `bot:` whose registry is not running takes the raise described above instead.
+  transport failure arrives this way, and its `code` is the reason the HTTP client
+  reported, passed through untouched: an atom with one client, a struct or a tuple with
+  another, so match on what your client gives instead of on `:timeout`. The failures
+  ExGram classifies itself arrive the same way, each with an atom of its own: a body that
+  does not match its status (`:response_status_not_match`), an adapter that cannot be used
+  (`:no_adapter`, `:invalid_adapter`), and a term handed to `ExGram.Adapter.response/1`
+  that is neither an `{:ok, response}` nor an `{:error, reason}`
+  (`:invalid_adapter_response`). A body the adapter could not decode is the adapter's
+  verdict, not ExGram's: Req reports it as `:invalid_response_body` and says the body
+  could not be decoded, while Tesla passes its middleware's
+  `{Tesla.Middleware.JSON, :decode, reason}` tuple through as the code, with a message
+  that reads like a transport error.
+- **ExGram rejected the arguments**: `metadata` is `nil` and `code` is `nil`. A missing
+  token and a parameter of the wrong type are reported like this. An unusable adapter is
+  rejected just as early but is not in this group: its `code` is the atom above and its
+  metadata names the method and the bot. A call with `bot:` whose registry is not running
+  takes the raise described above instead.
 
 `:method` is the Bot API method name in camelCase, the way Telegram writes it. `:bot` is
 the `bot:` option of the call, `nil` when the token came from anywhere else. A call sent
@@ -158,8 +168,9 @@ that is not a map is kept under `:raw`.
 ### Returning or raising
 
 `ExGram.send_message/3` returns `{:error, %ExGram.Error{}}`; `ExGram.send_message!/3`
-calls it and raises that same struct with `raise error`, so no field changes. Rescue the
-struct to handle a failure from either form the same way:
+calls it and raises that same struct with `raise error`, so no field changes. The struct
+is the same either way, so one handler covers both: rescue it from the bang form and
+match it from the tuple form.
 
 ```elixir
 try do
