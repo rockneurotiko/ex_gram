@@ -94,17 +94,19 @@ answer(context, "Hello!")
 answer(context, "Hello", parse_mode: "Markdown")
 
 # Media
-answer_photo(context, photo_id_or_file)
 answer_document(context, doc_id_or_file)
-answer_video(context, video_id_or_file)
-answer_audio(context, audio_id_or_file)
-answer_voice(context, voice_id_or_file)
-answer_sticker(context, sticker_id)
-answer_animation(context, animation_id)
+
+# Other media goes through the low-level API
+ExGram.send_photo(extract_id(context.update), photo_id_or_file)
+ExGram.send_video(extract_id(context.update), video_id_or_file)
+ExGram.send_audio(extract_id(context.update), audio_id_or_file)
+ExGram.send_voice(extract_id(context.update), voice_id_or_file)
+ExGram.send_sticker(extract_id(context.update), sticker_id)
+ExGram.send_animation(extract_id(context.update), animation_id)
 
 # Callback queries
-answer_callback(context, "Done!")
-answer_callback(context, "Alert!", show_alert: true)
+answer_callback(context, query)
+answer_callback(context, query, text: "Done!", show_alert: false)
 
 # Inline queries
 answer_inline_query(context, results)
@@ -115,18 +117,18 @@ answer_inline_query(context, results, cache_time: 300)
 
 ```elixir
 # Edit message
-edit(context, "New text")
-edit(context, "New text", reply_markup: markup)
+edit(context, :inline, "New text")
+edit(context, :inline, "New text", reply_markup: markup)
 
 # Edit inline message
-edit_inline(context, "New text")
+edit(context, :inline, query, "New text", [])
 
 # Edit only keyboard
-edit_markup(context, new_markup)
+edit(context, :markup, reply_markup: new_markup)
 
 # Delete message
 delete(context)
-delete(context, chat_id, message_id)
+delete(context, msg)
 ```
 
 ## DSL Functions - Chaining
@@ -135,7 +137,7 @@ delete(context, chat_id, message_id)
 # Use result of previous action
 context
 |> answer("Sending photo...")
-|> on_result(fn {:ok, message} ->
+|> on_result(fn {:ok, message}, _name ->
   # Do something with message
   :ok
 end)
@@ -206,21 +208,21 @@ inspect(markup, custom_options: [verbose: true])
 
 ```elixir
 # Chat/User info
-extract_id(context)           # Chat ID (User ID in private chats and Chat ID in groups)
-extract_user(context)         # User struct
-extract_chat(context)         # Chat struct
+extract_id(msg)             # Chat ID (User ID in private chats and Chat ID in groups)
+extract_user(msg)           # User struct
+extract_chat(msg)           # Chat struct
 
 # Message info
-extract_message_id(context)   # Message id from any message type
-extract_message_type(context) # :text, :photo, :document, etc.
+extract_message_id(msg)     # Message id from any message type
+extract_message_type(msg)   # :text, :photo, :document, etc.
 
 # Query info
-extract_callback_id(context)  # Callback query ID
-extract_inline_id_params(context)  # Inline message params
+extract_callback_id(query)       # Callback query ID
+extract_inline_id_params(query)  # Inline message params
 
 # Update info
-extract_update_type(context)  # :message, :callback_query, etc.
-extract_response_id(context)  # Response ID for editing
+extract_update_type(update)  # :message, :callback_query, etc.
+extract_response_id(update)  # Response ID for editing
 ```
 
 ## Update Types
@@ -283,7 +285,7 @@ ExGram.send_message!(chat_id, "Hello")
 ExGram.get_me()
 ExGram.get_updates()
 ExGram.send_photo(chat_id, photo)
-ExGram.edit_message_text(chat_id, message_id, "New text")
+ExGram.edit_message_text("New text", chat_id: chat_id, message_id: message_id)
 ExGram.delete_message(chat_id, message_id)
 ExGram.pin_chat_message(chat_id, message_id)
 ExGram.get_chat(chat_id)
@@ -366,20 +368,20 @@ Built-in hooks controlled via startup options:
 ### Multi-step Conversation
 
 ```elixir
-def handle({:command, "order", _}, context) do
+def handle({:command, "order", msg}, context) do
   # Store state somewhere (ETS, Agent, Database)
-  set_user_state(extract_id(context), :awaiting_item)
+  set_user_state(extract_id(msg), :awaiting_item)
   answer(context, "What would you like to order?")
 end
 
-def handle({:text, text, _}, context) do
-  case get_user_state(extract_id(context)) do
+def handle({:text, text, msg}, context) do
+  case get_user_state(extract_id(msg)) do
     :awaiting_item ->
-      set_user_state(extract_id(context), {:awaiting_quantity, text})
+      set_user_state(extract_id(msg), {:awaiting_quantity, text})
       answer(context, "How many?")
     
     {:awaiting_quantity, item} ->
-      clear_user_state(extract_id(context))
+      clear_user_state(extract_id(msg))
       answer(context, "Ordered #{text}x #{item}!")
     
     _ ->
@@ -395,7 +397,7 @@ defmodule AdminMiddleware do
   use ExGram.Middleware
   
   def call(context, opts) do
-    user_id = ExGram.Dsl.extract_id(context)
+    user_id = ExGram.Dsl.extract_id(context.update)
     admin_ids = Keyword.get(opts, :admins, [])
     
     if user_id in admin_ids do
@@ -418,11 +420,11 @@ def handle({:command, "list", _}, context) do
   show_page(context, 1)
 end
 
-def handle({:callback_query, %{data: "page:" <> page}}, context) do
+def handle({:callback_query, %{data: "page:" <> page} = query}, context) do
   page_num = String.to_integer(page)
   
   context
-  |> answer_callback()
+  |> answer_callback(query)
   |> show_page(page_num)
 end
 
@@ -437,7 +439,7 @@ defp show_page(context, page) do
     end
   end
   
-  edit(context, format_items(items), reply_markup: markup)
+  edit(context, :inline, format_items(items), reply_markup: markup)
 end
 ```
 

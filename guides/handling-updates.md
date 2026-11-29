@@ -126,13 +126,13 @@ Handles button presses from inline keyboards.
 ```elixir
 def handle({:callback_query, %{data: "button_" <> id} = callback}, context) do
   context
-  |> answer_callback("Processing button #{id}")
+  |> answer_callback(callback, text: "Processing button #{id}")
   |> answer("You clicked button #{id}")
 end
 
-def handle({:callback_query, %{data: "delete"}}, context) do
+def handle({:callback_query, %{data: "delete"} = callback}, context) do
   context
-  |> answer_callback("Deleting message...")
+  |> answer_callback(callback, text: "Deleting message...")
   |> delete()
 end
 ```
@@ -146,17 +146,21 @@ Handles inline queries (e.g., `@yourbot search term`).
 ```elixir
 def handle({:inline_query, query}, context) do
   results = [
-    %{
+    %ExGram.Model.InlineQueryResultArticle{
       type: "article",
       id: "1",
       title: "Result 1",
-      input_message_content: %{message_text: "You selected result 1"}
+      input_message_content: %ExGram.Model.InputTextMessageContent{
+        message_text: "You selected result 1"
+      }
     },
-    %{
+    %ExGram.Model.InlineQueryResultArticle{
       type: "article",
       id: "2",
       title: "Result 2",
-      input_message_content: %{message_text: "You selected result 2"}
+      input_message_content: %ExGram.Model.InputTextMessageContent{
+        message_text: "You selected result 2"
+      }
     }
   ]
 
@@ -249,7 +253,7 @@ Middlewares can add custom data to `context.extra`:
 use ExGram.Middleware
 
 def call(context, _opts) do
-  user_id = extract_id(context)
+  user_id = extract_id(context.update)
   extra_data = %{user_role: fetch_user_role(user_id)}
   
   add_extra(context, extra_data)
@@ -303,12 +307,12 @@ def handle({:command, :start, _}, context), do: answer(context, "Welcome!")
 def handle({:command, :help, _}, context), do: show_help(context)
 def handle({:command, :about, _}, context), do: show_about(context)
 
-def handle({:callback_query, %{data: "yes"}}, context) do
-  answer_callback(context, "You chose yes!")
+def handle({:callback_query, %{data: "yes"} = query}, context) do
+  answer_callback(context, query, text: "You chose yes!")
 end
 
-def handle({:callback_query, %{data: "no"}}, context) do
-  answer_callback(context, "You chose no!")
+def handle({:callback_query, %{data: "no"} = query}, context) do
+  answer_callback(context, query, text: "You chose no!")
 end
 
 def handle({:text, text, _msg}, context) when is_binary(text) do
@@ -341,9 +345,9 @@ def handle({:message, %{from: %{id: user_id, username: username}}}, context) do
   answer(context, "Hello @#{username} (ID: #{user_id})")
 end
 
-def handle({:callback_query, %{from: user, data: data}}, context) do
+def handle({:callback_query, %{from: user, data: data} = query}, context) do
   Logger.info("User #{user.id} clicked: #{data}")
-  answer_callback(context, "Got it!")
+  answer_callback(context, query, text: "Got it!")
 end
 ```
 
