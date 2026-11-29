@@ -40,12 +40,16 @@ hex-audit:
 [parallel]
 audit: deps-audit hex-audit
 
-# The workflow gates format, credo, dialyzer and both audits on matrix.run_linters, so
-# only the newest toolchain runs them. Locally there is one toolchain, so this recipe
-# runs every step: the strict equivalent of a full CI run, not a subset. The project is
-# compiled by the dialyzer and test steps exactly as in the workflow; the only compile
-# step of its own is the recompile without optional dependencies. Dialyzer is run
+# The workflow gates format, credo, dialyzer, the generation check and both audits on
+# matrix.run_linters, so only the newest toolchain runs them. Locally there is one toolchain,
+# so this recipe runs every step: the strict equivalent of a full CI run, not a subset. The
+# project is compiled by the dialyzer and test steps exactly as in the workflow; the only
+# compile step of its own is the recompile without optional dependencies. Dialyzer is run
 # without --format github, which changes how findings print, not what is checked.
+#
+# The generation check needs Python with requests and a mix that can format, so it runs after
+# the dependencies are compiled. It fetches the pinned spec and fails when the spec is
+# unreachable, not only when the generated code has drifted.
 #
 # The workflow exports MIX_ENV=test, so this recipe does too: test/support is only on
 # the compile path in that env, and dialyzer would skip it in dev.
@@ -55,6 +59,7 @@ audit: deps-audit hex-audit
 [env('MIX_ENV', 'test')]
 ci: deps
     mix deps.compile
+    python3 extractor.py --check
     mix format --check-formatted
     mix credo
     mix dialyzer

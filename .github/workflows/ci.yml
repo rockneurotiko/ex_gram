@@ -50,6 +50,18 @@ jobs:
       - name: Compile deps
         run: mix deps.compile
 
+      - name: Set up Python
+        if: ${{ matrix.run_linters }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Check generated code against the pinned spec
+        if: ${{ matrix.run_linters }}
+        run: |
+          python3 -m pip install --quiet requests
+          python3 extractor.py --check
+
       - name: Check format
         if: ${{ matrix.run_linters }}
         run: mix format --check-formatted

@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 
 import argparse
+import difflib
 import os
+import shlex
+import shutil
+import tempfile
 
 import requests
 
@@ -30,6 +34,9 @@ CHAT_ID_OPTION_METHODS = {
 # resolves to, so a regeneration can be attributed to a spec change or to a change here.
 API_REPO = "rockneurotiko/telegram_api_json"
 API_FILE = "exports/tg_api.json"
+# The one pin: --check regenerates from this commit, and CI runs --check, so bumping the spec and
+# regenerating lib/ex_gram.ex cannot come apart. A commit rather than a tag, because a tag can move.
+SPEC_VERSION = "aa9f604f14e6c82845d1cf416c2784c438e22f95"
 
 
 def debug(t):
@@ -212,61 +219,76 @@ def generate_generic(model):
   end""".format(name, name, types_s, types_t, "{}", types_s, primitive_fn)
 
 
-def get_definition(version):
-    url = "https://raw.githubusercontent.com/{}/{}/{}".format(API_REPO, version, API_FILE)
-    response = requests.get(url)
-    response.raise_for_status()
+def fetch_json(url):
+    """Nothing is generated from a fetch that did not answer, so an unreachable or rejected input
+    is an error here rather than an empty or stale definition further down."""
+    try:
+        response = requests.get(url, timeout=30)
+        response.raise_for_status()
+    except requests.RequestException as error:
+        raise SystemExit("could not fetch {}: {}".format(url, error))
     return response.json()
+
+
+def get_definition(version):
+    return fetch_json("https://raw.githubusercontent.com/{}/{}/{}".format(API_REPO, version, API_FILE))
 
 
 def commit_and_date(version):
     """The commit the version resolves to and its date, so the header names the immutable commit
     that was used and the same version always renders the same text."""
-    url = "https://api.github.com/repos/{}/commits/{}".format(API_REPO, version)
-    response = requests.get(url)
-    response.raise_for_status()
-    commit = response.json()
+    commit = fetch_json("https://api.github.com/repos/{}/commits/{}".format(API_REPO, version))
     return commit["sha"], commit["commit"]["committer"]["date"][:10]
 
 
-def maybe_replace(text):
-    with open("lib/ex_gram.ex", "r") as f:
+def maybe_replace(text, path="lib/ex_gram.ex"):
+    with open(path, "r") as f:
         current = f.read()
 
     start_marker = "# START AUTO GENERATED"
     end_marker = "# END AUTO GENERATED"
     if start_marker not in current or end_marker not in current:
-        raise SystemExit("lib/ex_gram.ex has no generated region markers, refusing to overwrite it")
+        raise SystemExit("{} has no generated region markers, refusing to overwrite it".format(path))
 
     start = current[:current.find(start_marker)].strip()
     end = current[current.find(end_marker) + len(end_marker):]
 
-    with open("lib/ex_gram.ex", "w") as f:
+    with open(path, "w") as f:
         f.write(start + text + end)
 
-    if os.system("mix format lib/ex_gram.ex") != 0:
-        with open("lib/ex_gram.ex", "w") as f:
+    if os.system("mix format {}".format(shlex.quote(path))) != 0:
+        with open(path, "w") as f:
             f.write(current)
-        raise SystemExit("mix format failed, lib/ex_gram.ex is left as it was")
+        raise SystemExit("mix format failed, {} is left as it was".format(path))
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Generate the ExGram methods and models from the Telegram Bot API spec.")
     parser.add_argument(
         "--spec-version",
-        required=True,
-        help="Commit or tag of {} to generate from, for example {}.".format(API_REPO, "0.9.6"),
+        help="Commit or tag of {} to generate from, for example {}. Required to generate, optional with "
+        "--check, which falls back to the pinned {}.".format(API_REPO, "0.9.6", SPEC_VERSION),
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Regenerate into a temporary directory and exit 1 if lib/ex_gram.ex differs, writing nothing.",
     )
     parser.add_argument("--dry-run", action="store_true", help="Print the result without writing lib/ex_gram.ex.")
-    return parser.parse_args()
+    args = parser.parse_args()
+
+    if args.spec_version is None and not args.check:
+        parser.error("--spec-version is required unless --check is given, which uses the pinned {}".format(SPEC_VERSION))
+
+    return args
 
 
-def main():
-    args = parse_args()
-    definition = get_definition(args.spec_version)
-    commit, date = commit_and_date(args.spec_version)
+def generate(version):
+    """The generated region, header included, for a spec version."""
+    definition = get_definition(version)
+    commit, date = commit_and_date(version)
     # A tag or an abbreviated commit is named next to the full commit it resolved to.
-    pin = commit if commit.startswith(args.spec_version) else "{} ({})".format(args.spec_version, commit)
+    pin = commit if commit.startswith(version) else "{} ({})".format(version, commit)
     header = "# Generated from {}@{} on {}.".format(API_REPO, pin, date)
 
     models = [generate_model(model) for model in definition['models']]
@@ -311,6 +333,56 @@ end
 # END AUTO GENERATED
 """.format(header, methods_str, len(methods), models_str, len(models), generics_str, len(generics))
 
+    return text
+
+
+def check(version):
+    """Regenerate into a temporary directory and compare it with the committed file, so drift fails
+    here and the working tree stays as it was. The comparison cannot be against stdout: --dry-run
+    prints the text before mix format shapes it, one long line per model, while the committed region
+    is already formatted, so the two differ everywhere on a clean tree and the numbers mean nothing.
+
+    Only the file is copied out; mix format runs in this checkout, whose .formatter.exs and Styler
+    plugin decide how the result is shaped, exactly as a normal generation. The checkout is not
+    touched beyond the dependency compilation any mix task does, and the generation itself writes
+    into the temporary directory."""
+    with open("lib/ex_gram.ex") as f:
+        committed = f.read()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        target = os.path.join(tmp, "ex_gram.ex")
+        shutil.copyfile("lib/ex_gram.ex", target)
+        maybe_replace(generate(version), target)
+        with open(target) as f:
+            produced = f.read()
+
+    if produced == committed:
+        print("lib/ex_gram.ex matches {}@{}".format(API_REPO, version))
+        return 0
+
+    diff = list(
+        difflib.unified_diff(
+            committed.splitlines(), produced.splitlines(), "lib/ex_gram.ex", "regenerated", n=0, lineterm=""
+        )
+    )
+    regions = sum(1 for line in diff if line.startswith("@@"))
+    lines = sum(1 for line in diff if line.startswith(("+", "-")) and not line.startswith(("+++", "---")))
+    print("\n".join(diff[:40]))
+    print(
+        "drift: {} differing regions, {} differing lines against {}@{}. Regenerate with "
+        "--spec-version {} and commit the result.".format(regions, lines, API_REPO, version, version)
+    )
+    return 1
+
+
+def main():
+    args = parse_args()
+    version = args.spec_version or SPEC_VERSION
+
+    if args.check:
+        raise SystemExit(check(version))
+
+    text = generate(version)
     print(text)
 
     if not args.dry_run:
