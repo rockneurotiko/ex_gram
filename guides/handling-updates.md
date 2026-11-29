@@ -31,26 +31,7 @@ ExGram parses updates into convenient tuples for pattern matching.
 
 Matches messages starting with `/command` or `/command@your_bot`.
 
-```elixir
-def handle({:command, "start", msg}, context) do
-  answer(context, "Welcome! You sent: #{msg}")
-end
-
-def handle({:command, "help", _msg}, context) do
-  answer(context, """
-  Available commands:
-  /start - Start the bot
-  /help - Show this help
-  /settings - Configure settings
-  """)
-end
-```
-
-The `msg` parameter contains any text after the command:
-- `/start` → `msg = ""`
-- `/start hello world` → `msg = "hello world"`
-
-You can also declare commands at the module level:
+Declare the commands your bot understands at module level:
 
 ```elixir
 command("start")
@@ -60,21 +41,41 @@ command("settings", description: "Configure your settings")
 
 With `setup_commands: true`, these are automatically registered with Telegram.
 
-And, once you declare them, you will receive the commands as atoms:
+A declared command arrives in `handle/2` with its name as an atom:
 
 ```elixir
 def handle({:command, :start, msg}, context) do
-  # ...
+  answer(context, "Welcome! You sent: #{msg.text}")
 end
 
-def handle({:command, :help, _msg}, context)
-def handle({:command, :settings, _msg}, context)
+def handle({:command, :help, _msg}, context) do
+  answer(context, """
+  Available commands:
+  /start - Start the bot
+  /help - Show this help
+  /settings - Configure settings
+  """)
+end
 
-# You can still handle not defined commands
-def handle({:command, "othercommand", _msg}, context)
+def handle({:command, :settings, _msg}, context) do
+  # ...
+end
 ```
 
-This is really important if you want to provide command translations or commands for different roles.
+The third element is the message, with `text` holding any text after the command:
+- `/start` → `msg.text == ""`
+- `/start hello world` → `msg.text == "hello world"`
+
+A command you did not declare still reaches `handle/2`, but its name arrives as a string, exactly as the user typed it:
+
+```elixir
+# /othercommand arrives as {:command, "othercommand", msg}
+def handle({:command, "othercommand", _msg}, context) do
+  answer(context, "Unknown command")
+end
+```
+
+The atom matters if you want to provide command translations or commands for different roles: a translated name such as `/ayuda` is registered as an alias of its declared command, so it also arrives as `:help`.
 
 Check the [commands guide](./commands.md) if you want to know more.
 
@@ -305,7 +306,7 @@ Use multiple function clauses for clean code:
 ```elixir
 def handle({:command, :start, _}, context), do: answer(context, "Welcome!")
 def handle({:command, :help, _}, context), do: show_help(context)
-def handle({:command, :about, _}, context), do: show_about(context)
+def handle({:command, :settings, _}, context), do: show_settings(context)
 
 def handle({:callback_query, %{data: "yes"} = query}, context) do
   answer_callback(context, query, text: "You chose yes!")

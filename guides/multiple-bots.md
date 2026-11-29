@@ -127,6 +127,8 @@ def handle({:command, "start", _}, context) do
 end
 ```
 
+This bot does not declare its commands, so `/start` arrives as a string with the name as typed. A command declared with `command/2` arrives with its name as an atom instead, `{:command, :start, msg}`.
+
 No additional configuration needed - the DSL knows which bot to use!
 
 ### Manual API Calls Require `bot:` Option

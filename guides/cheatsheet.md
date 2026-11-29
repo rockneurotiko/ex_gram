@@ -39,7 +39,7 @@ defmodule MyBot.Bot do
   end
   
   # Handlers
-  def handle({:command, "start", _}, context) do
+  def handle({:command, :start, _}, context) do
     answer(context, "Hi!")
   end
 end
@@ -58,8 +58,11 @@ children = [
 ## Handler Patterns
 
 ```elixir
-# Commands
-def handle({:command, "start", msg}, context)
+# Commands declared with command/2 arrive with the name as an atom
+def handle({:command, :start, msg}, context)
+
+# A command you did not declare arrives as a string with the name as typed
+def handle({:command, "unknown", msg}, context)
 
 # Text messages
 def handle({:text, text, message}, context)
@@ -347,7 +350,7 @@ defmodule MyApp.SetupHook do
 end
 
 # Access in handlers via context.extra
-def handle({:command, :status, _}, context) do
+def handle({:command, "status", _}, context) do
   answer(context, "Config: #{inspect(context.extra[:app_config])}")
 end
 ```
@@ -487,7 +490,7 @@ Logger.debug("Keyboard: #{inspect(markup, custom_options: [verbose: true])}")
 }
 
 # Test handler
-result = MyBot.Bot.handle({:command, "start", ""}, context)
+result = MyBot.Bot.handle({:command, :start, ""}, context)
 assert result.responses != []
 ```
 

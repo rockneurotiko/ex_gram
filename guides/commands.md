@@ -18,6 +18,8 @@ defmodule MyBot do
 end
 ```
 
+Declaring the command is what makes the name an atom in the handler. A command you did not declare still reaches `handle/2`, but its name arrives as a string exactly as typed, so `/other` arrives as `{:command, "other", msg}`.
+
 Commands without a `description` are still valid - they will be handled by your bot but won't be registered in the Telegram command menu. This is useful for "hidden" commands or not useful commands in day-to-day:
 
 ```elixir

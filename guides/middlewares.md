@@ -23,7 +23,7 @@ defmodule MyBot.Bot do
   # Add middleware at module level
   middleware(ExGram.Middleware.IgnoreUsername)
 
-  def handle({:command, "start", _}, context) do
+  def handle({:command, :start, _}, context) do
     # Handles both /start and /start@my_bot
     answer(context, "Welcome!")
   end
@@ -56,7 +56,7 @@ defmodule MyBot.Bot do
     context  # Return context
   end
 
-  def handle({:command, "start", _}, context) do
+  def handle({:command, :start, _}, context) do
     answer(context, "Hello!")
   end
 end
@@ -184,12 +184,14 @@ defmodule MyBot.Bot do
   regex(:url, ~r|https?://[^\s]+|)
 
   # Handlers match against registered commands/patterns
-  def handle({:command, "start", _}, context), do: answer(context, "Hi!")
+  def handle({:command, :start, _}, context), do: answer(context, "Hi!")
   def handle({:regex, :email, _}, context), do: answer(context, "Found an email!")
 end
 ```
 
 With `setup_commands: true`, commands are automatically registered with Telegram's BotFather menu.
+
+A declared command reaches the handler with its name as an atom, so `command("start", ...)` dispatches as `{:command, :start, msg}`. A command you did not declare reaches it as a string with the name as typed.
 
 ## Multiple Middlewares
 
@@ -204,7 +206,7 @@ defmodule MyBot.Bot do
   middleware(MyBot.AuthMiddleware)        # 2
   middleware(ExGram.Middleware.IgnoreUsername)  # 3
 
-  def handle({:command, "start", _}, context) do
+  def handle({:command, :start, _}, context) do
     answer(context, "Hello!")
   end
 end

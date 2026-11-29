@@ -9,7 +9,7 @@ The ExGram DSL uses a **builder pattern**. DSL functions **build up** a list of 
 ### How It Works
 
 ```elixir
-def handle({:command, "start", _msg}, context) do
+def handle({:command, :start, _msg}, context) do
   context
   |> answer("Welcome!")                         # Action 1: queued
   |> answer("Here's a menu:")                   # Action 2: queued
@@ -17,6 +17,8 @@ def handle({:command, "start", _msg}, context) do
 end
 # After handler returns, ExGram executes: action 1 → action 2 → action 3
 ```
+
+`start` is declared with `command("start", ...)` in these examples, so it arrives as the atom `:start`. A command you did not declare arrives as a string with the name as typed, so `/hello` arrives as `{:command, "hello", msg}`.
 
 **Key points:**
 - DSL functions **build** actions, they don't execute immediately
@@ -31,7 +33,7 @@ end
 This won't work as expected, Elixir it's immutable, so the updated context need to be passed to the next actions all the way to the end.
 
 ```elixir
-def handle({:command, "start", _msg}, context) do
+def handle({:command, :start, _msg}, context) do
   answer(context, "Welcome!") # ❌ This will never be sent!!
   answer(context, "Here's a menu:") # ❌ This will never be sent!!
   answer_document(context, {:file, "/tmp/menu.pdf"})
@@ -45,14 +47,14 @@ There are two common got-chas.
 The first one is, queueing actions, but not returning the context, this will make the actions to not be executed at all.
 
 ```elixir
-def handle({:command, "start", msg}, context) do
+def handle({:command, :start, msg}, context) do
   answer(context, "Welcome!") # ❌ This will never be sent!!
 
   MyBot.update_user_stats(extract_user(msg))
 end
 
 # Correct:
-def handle({:command, "start", msg}, context) do
+def handle({:command, :start, msg}, context) do
   MyBot.update_user_stats(extract_user(msg))
 
   answer(context, "Welcome!")
@@ -62,7 +64,7 @@ end
 The second common mistake is the order if you mix DSL and non DSL:
 
 ```elixir
-def handle({:command, "start", msg}, context) do
+def handle({:command, :start, msg}, context) do
   context = answer(context, "Welcome!")
 
   # ❌ This will be sent BEFORE the "Welcome!" message, because the DSL actions are enqueued and executed AFTER the handle/2 method
@@ -72,7 +74,7 @@ def handle({:command, "start", msg}, context) do
 end
 
 # Correct:
-def handle({:command, "start", msg}, context) do
+def handle({:command, :start, msg}, context) do
   chat_id = extract_id(msg) 
   # Using on_result allow you to do actions after the previous action
   context 
