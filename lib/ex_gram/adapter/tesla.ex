@@ -36,7 +36,7 @@ if Code.ensure_loaded?(Tesla) do
     def request(verb, path, body, _opts) do
       body = encode_body(body)
 
-      verb |> do_request(path, body) |> handle_result()
+      verb |> do_request(path, body) |> ExGram.Adapter.response()
     end
 
     defp new do
@@ -49,22 +49,6 @@ if Code.ensure_loaded?(Tesla) do
 
     defp do_request(:post, path, body) do
       Tesla.post(new(), path, body, opts: opts())
-    end
-
-    defp handle_result({:ok, %{body: %{ok: true, result: body}, status: status}}) when status in 200..299 do
-      {:ok, body}
-    end
-
-    defp handle_result({:ok, %{body: %{ok: false, error_code: _, description: _} = body}}) do
-      {:error, ExGram.Error.from_api_response(body)}
-    end
-
-    defp handle_result({:ok, %{body: body}}) do
-      {:error, %ExGram.Error{code: :response_status_not_match, message: ExGram.Adapter.encode(body)}}
-    end
-
-    defp handle_result({:error, reason}) do
-      {:error, %ExGram.Error{code: reason, message: "transport error: #{inspect(reason)}"}}
     end
 
     defp encode_body(body) when is_map(body) do

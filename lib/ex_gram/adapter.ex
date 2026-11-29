@@ -8,12 +8,15 @@ defmodule ExGram.Adapter do
   - `ExGram.Adapter.Test` - For testing, see [Testing guide](testing.md)
 
   Implement this behaviour to create a custom adapter.
+
+  `response/1` classifies the result of an HTTP exchange, so every adapter reports
+  success and failure the same way.
   """
 
   @type verb :: :post | :get
   @type path :: String.t()
   @type body :: map() | list()
-  @type result_request :: {:ok, map} | {:error, ExGram.Error.t()}
+  @type result_request :: {:ok, term()} | {:error, ExGram.Error.t()}
 
   @callback request(verb, path, body, keyword) :: result_request
 
@@ -90,6 +93,54 @@ defmodule ExGram.Adapter do
       "then ExGram.Adapter.Req when Req is loaded, then ExGram.Adapter.Tesla when Tesla is " <>
       "loaded. Add the dependency of the adapter you want or configure one with " <>
       "config :ex_gram, adapter: MyAdapter."
+  end
+
+  @doc """
+  Classifies the result of an HTTP exchange into the adapter's result.
+
+  An adapter hands over what its HTTP client returned, in one of three shapes:
+
+    - `{:ok, response}`, where the response carries `:status` and `:body`. `Req.Response`
+      and `Tesla.Env` both do, and nothing else is asked of it, so no adapter has to
+      reshape the other's struct.
+    - `{:error, %ExGram.Error{}}` when the adapter already knows what went wrong, as Req
+      does with a body it could not decode.
+    - `{:error, reason}` for a transport failure, which keeps the reason as its code.
+
+  A success has to be a 2xx status with a body whose `ok` field is true, so a body that
+  says `ok: false` is never read as success: with Telegram's `error_code` and
+  `description` it becomes that API error, and anything else unreadable becomes
+  `:response_status_not_match`. A term in none of the three shapes becomes
+  `:invalid_adapter_response` instead of raising, so a malformed adapter cannot crash the
+  caller's process.
+  """
+  @spec response(term()) :: result_request
+  def response({:ok, %{status: status, body: body}}), do: classify(status, body)
+  def response({:error, %ExGram.Error{} = error}), do: {:error, error}
+  def response({:error, reason}), do: {:error, transport_error(reason)}
+  def response(other), do: {:error, invalid_response(other)}
+
+  defp classify(status, %{ok: true, result: result}) when status in 200..299, do: {:ok, result}
+
+  defp classify(_status, %{ok: false, error_code: _, description: _} = body) do
+    {:error, ExGram.Error.from_api_response(body)}
+  end
+
+  defp classify(_status, body) do
+    {:error, %ExGram.Error{code: :response_status_not_match, message: encode(body)}}
+  end
+
+  defp transport_error(reason) do
+    %ExGram.Error{code: reason, message: "transport error: #{inspect(reason)}"}
+  end
+
+  defp invalid_response(return) do
+    %ExGram.Error{
+      code: :invalid_adapter_response,
+      message:
+        "The adapter returned #{inspect(return)}, which is neither {:ok, response} nor " <>
+          "{:error, reason}"
+    }
   end
 
   def encode(%{__struct__: _} = x) do
