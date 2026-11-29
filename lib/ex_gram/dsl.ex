@@ -6,6 +6,9 @@ defmodule ExGram.Dsl do
   module allow you to build responses declaratively by chaining operations on the
   context. The responses are queued and executed after your handler returns.
 
+  Every example is written inside a handler: `context` is the `ExGram.Cnt` that handler
+  received, and a snippet that starts with `def` is the whole handler definition.
+
   See the [Sending Messages](sending-messages.md) guide for detailed usage examples.
   """
 
@@ -112,10 +115,11 @@ defmodule ExGram.Dsl do
   @doc """
   Queues an answer to the inline query with the given results.
 
-  A result is a struct of a concrete type, as in the example. `InlineQueryResult` is a
-  union of many result types with nothing in the data that tells them apart, so a plain
-  map cannot be cast into one and the sent answer comes back as `{:error, %ExGram.Error{}}`
-  instead of reaching the user.
+  A result is a struct of a concrete type, as in the example. The parameter check that runs
+  before the request is built takes only a struct where a union type such as
+  `InlineQueryResult` is expected, so a plain map is rejected even when
+  `ExGram.Cast.cast/2` would turn it into the right result, and the answer is recorded as
+  `{:error, %ExGram.Error{}}` on the context instead of reaching the user.
 
   ```elixir
   def handle({:inline_query, %{query: query}}, context) do
@@ -314,8 +318,8 @@ defmodule ExGram.Dsl do
   defguardp is_file(file) when is_binary(file) or (is_tuple(file) and elem(file, 0) == :file)
 
   @doc """
-  Queues a document to the chat the update came from. The document is a file id, a URL,
-  `{:file, path}` or `{:file_content, content, filename}`.
+  Queues a document to the chat the update came from. The document is a file id, a URL or
+  `{:file, path}`.
 
   ```elixir
   answer_document(context, {:file, "/tmp/report.pdf"})
@@ -586,8 +590,9 @@ defmodule ExGram.Dsl do
   def extract_chat(_), do: :error
 
   @doc """
-  Returns the id of the callback query, from the query itself, from a message that carries
-  one, or from the id given directly, and `:error` when there is none.
+  Returns the id of a callback query: from the callback query itself, from an update whose
+  `callback_query` field carries one, or from the id given directly, and `:error` when
+  there is none.
 
   ```elixir
   def handle({:callback_query, query}, context) do
@@ -604,8 +609,8 @@ defmodule ExGram.Dsl do
   def extract_callback_id(_), do: :error
 
   @doc """
-  Returns the id a response to an update or a message is addressed to: the message id
-  when the update carries a message, otherwise the id of the callback or inline query.
+  Returns the id a response to an update or a message is addressed to: the message id for
+  a message or a message update, otherwise the id of the callback query or inline query.
   `answer_inline_query/2` uses it to fill in the query id.
 
   ```elixir
@@ -789,9 +794,10 @@ defmodule ExGram.Dsl do
   def extract_message_type(_), do: :error
 
   @doc """
-  Returns the arguments that address a message for editing: `message_id` and `chat_id`
-  for a regular message, or `inline_message_id` for an inline one. The edit responses call
-  it, so a handler rarely needs it.
+  Returns the arguments that address, for editing, the message carried by the given update
+  or callback query: `message_id` and `chat_id` for a regular message, or
+  `inline_message_id` for an inline one. The update has to carry the message itself, not
+  only the callback query. The edit responses call it, so a handler rarely needs it.
 
   ```elixir
   def handle({:callback_query, query}, context) do
@@ -812,7 +818,7 @@ defmodule ExGram.Dsl do
   it itself.
 
   ```elixir
-  %Cnt{responses: responses, halted: true} =
+  %ExGram.Cnt{halted: true, responses: [_ | _]} =
     context
     |> answer("Hello")
     |> send_answers()
