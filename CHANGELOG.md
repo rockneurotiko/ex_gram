@@ -2,10 +2,11 @@
 
 ## Unreleased
 - The Req and Tesla adapters classify a response through the single
-  `ExGram.Adapter.response/1`, so both report the same exchange the same way. A body the Req
-  adapter cannot decode is `:invalid_response_body` instead of a transport failure, a transport
-  failure carries the reason as its code on both adapters, and an adapter return in neither
-  `{:ok, _}` nor `{:error, _}` shape is `:invalid_adapter_response` instead of a match error.
+  `ExGram.Adapter.response/1` instead of a copy each. A body the Req adapter cannot decode is
+  `:invalid_response_body` instead of a transport failure, a Req transport failure now reads
+  `transport error: ...` instead of `Request failed with exception: ...`, and a Tesla return in
+  neither `{:ok, _}` nor `{:error, _}` shape is `:invalid_adapter_response` instead of a
+  `FunctionClauseError`.
 - Errors name the parameter instead of its position when a mandatory argument has the wrong type, and
   every API error records the method that produced it in `metadata.method`, so a failure can be
   attributed without instrumenting the call.

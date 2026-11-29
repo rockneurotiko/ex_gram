@@ -86,7 +86,7 @@ defmodule ExGram.AdapterTest do
       assert message =~ "could not be decoded"
     end
 
-    test "report a transport failure the same way" do
+    test "report a transport failure as a transport error" do
       Application.put_env(:ex_gram, :base_url, closed_url())
 
       for adapter <- @adapters do

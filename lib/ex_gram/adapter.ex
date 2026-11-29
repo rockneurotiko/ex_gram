@@ -9,8 +9,8 @@ defmodule ExGram.Adapter do
 
   Implement this behaviour to create a custom adapter.
 
-  `response/1` classifies the result of an HTTP exchange, so every adapter reports
-  success and failure the same way.
+  `response/1` classifies the result of an HTTP exchange, so the mapping from a
+  response to a result lives in one place.
   """
 
   @type verb :: :post | :get
@@ -104,15 +104,18 @@ defmodule ExGram.Adapter do
       and `Tesla.Env` both do, and nothing else is asked of it, so no adapter has to
       reshape the other's struct.
     - `{:error, %ExGram.Error{}}` when the adapter already knows what went wrong, as Req
-      does with a body it could not decode.
+      does with a body it could not decode, reporting `:invalid_response_body`.
     - `{:error, reason}` for a transport failure, which keeps the reason as its code.
 
   A success has to be a 2xx status with a body whose `ok` field is true, so a body that
   says `ok: false` is never read as success: with Telegram's `error_code` and
   `description` it becomes that API error, and anything else unreadable becomes
   `:response_status_not_match`. A term in none of the three shapes becomes
-  `:invalid_adapter_response` instead of raising, so a malformed adapter cannot crash the
-  caller's process.
+  `:invalid_adapter_response` instead of a match error.
+
+  A body the encoder cannot render still raises, so an adapter that hands over an
+  arbitrary term as a body crashes the caller instead of getting a
+  `:response_status_not_match` error.
   """
   @spec response(term()) :: result_request
   def response({:ok, %{status: status, body: body}}), do: classify(status, body)

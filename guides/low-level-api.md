@@ -88,8 +88,8 @@ case ExGram.send_message(chat_id, "Hello!") do
   {:ok, %ExGram.Model.Message{} = message} ->
     IO.puts("Message sent! ID: #{message.message_id}")
   
-  {:error, %ExGram.Error{reason: reason}} ->
-    Logger.error("Failed to send message: #{inspect(reason)}")
+  {:error, %ExGram.Error{} = error} ->
+    Logger.error("Failed to send message: #{Exception.message(error)}")
 end
 ```
 
