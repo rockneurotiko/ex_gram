@@ -13,6 +13,8 @@ defmodule ExGram.DispatcherTest do
     command("ok")
     command("tuple")
     command("string")
+    command("built_atom")
+    command("built_atom_tuple")
     command("context")
 
     def handle({:command, :ok, _}, context) do
@@ -22,12 +24,22 @@ defmodule ExGram.DispatcherTest do
 
     def handle({:command, :tuple, _}, context) do
       answer(context, "dropped")
-      {:ignored, context}
+      {:error, context}
     end
 
     def handle({:command, :string, _}, context) do
       answer(context, "dropped")
       {"s3cr3t-user-payload", :ok}
+    end
+
+    def handle({:command, :built_atom, _}, context) do
+      answer(context, "dropped")
+      String.to_atom("s3cr3tATOM")
+    end
+
+    def handle({:command, :built_atom_tuple, _}, context) do
+      answer(context, "dropped")
+      {String.to_atom("s3cr3tATOM"), context}
     end
 
     def handle({:command, :context, _}, context) do
@@ -67,7 +79,27 @@ defmodule ExGram.DispatcherTest do
         end)
 
       assert log =~ "ReturnValueBot"
-      assert log =~ ":ignored"
+      assert log =~ ":error"
+    end
+
+    test "names only the shape when the handler returns an atom built at runtime", %{bot_name: bot_name} do
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert :ok = ExGram.Test.push_update(bot_name, update("/built_atom"))
+        end)
+
+      assert log =~ "an atom"
+      refute log =~ "s3cr3t"
+    end
+
+    test "names only the shape when the first tuple element is built at runtime", %{bot_name: bot_name} do
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert :ok = ExGram.Test.push_update(bot_name, update("/built_atom_tuple"))
+        end)
+
+      assert log =~ "a tuple"
+      refute log =~ "s3cr3t"
     end
 
     test "names only the shape when the first tuple element is not an atom", %{bot_name: bot_name} do

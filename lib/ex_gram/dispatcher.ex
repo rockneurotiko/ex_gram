@@ -525,7 +525,7 @@ defmodule ExGram.Dispatcher do
         _ ->
           Logger.warning(
             "Handler #{inspect(module)}.#{method}/2 returned #{describe_return(result)} instead of a context, " <>
-              "so the answers it queued were discarded"
+              "so any answers it queued were discarded"
           )
 
           :noop
@@ -542,10 +542,13 @@ defmodule ExGram.Dispatcher do
   end
 
   # The returned value can be large or hold user data, so the warning names its shape only.
-  defp describe_return(:ok), do: ":ok"
-  defp describe_return(value) when is_atom(value), do: "the atom #{inspect(value)}"
+  # Only these names are echoed: any other atom may have been built from input by the handler.
+  @named_atoms [:ok, :error, :noop, nil, true, false]
 
-  defp describe_return(value) when is_tuple(value) and is_atom(elem(value, 0)),
+  defp describe_return(value) when value in @named_atoms, do: inspect(value)
+  defp describe_return(value) when is_atom(value), do: "an atom"
+
+  defp describe_return(value) when is_tuple(value) and elem(value, 0) in @named_atoms,
     do: "a tuple starting with #{inspect(elem(value, 0))}"
 
   defp describe_return(value) when is_tuple(value), do: "a tuple"
