@@ -12,6 +12,7 @@ defmodule ExGram.DispatcherTest do
 
     command("ok")
     command("tuple")
+    command("string")
     command("context")
 
     def handle({:command, :ok, _}, context) do
@@ -24,9 +25,19 @@ defmodule ExGram.DispatcherTest do
       {:ignored, context}
     end
 
+    def handle({:command, :string, _}, context) do
+      answer(context, "dropped")
+      {"s3cr3t-user-payload", :ok}
+    end
+
     def handle({:command, :context, _}, context) do
       answer(context, "kept")
     end
+  end
+
+  defmodule NoHandlerBot do
+    @moduledoc false
+    use ExGram.Bot, name: :dispatcher_no_handler_bot
   end
 
   setup context do
@@ -57,6 +68,27 @@ defmodule ExGram.DispatcherTest do
 
       assert log =~ "ReturnValueBot"
       assert log =~ ":ignored"
+    end
+
+    test "names only the shape when the first tuple element is not an atom", %{bot_name: bot_name} do
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert :ok = ExGram.Test.push_update(bot_name, update("/string"))
+        end)
+
+      assert log =~ "a tuple"
+      refute log =~ "s3cr3t"
+    end
+
+    test "logs nothing when the handler returns the not-handled sentinel", context do
+      {bot_name, _} = ExGram.Test.start_bot(context, NoHandlerBot)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert :ok = ExGram.Test.push_update(bot_name, update("just text"))
+        end)
+
+      assert log == ""
     end
 
     test "logs nothing when the handler returns the context", %{bot_name: bot_name} do

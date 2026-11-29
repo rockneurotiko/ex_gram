@@ -518,6 +518,10 @@ defmodule ExGram.Dispatcher do
           %Cnt{responses: responses} = ExGram.Dsl.send_answers(cnt)
           handle_responses(responses, state)
 
+        # The default handle/2 returns this when no pattern matched, so it is the ordinary path.
+        %ExGram.Error{code: :not_handled} ->
+          :noop
+
         _ ->
           Logger.warning(
             "Handler #{inspect(module)}.#{method}/2 returned #{describe_return(result)} instead of a context, " <>
@@ -540,8 +544,11 @@ defmodule ExGram.Dispatcher do
   # The returned value can be large or hold user data, so the warning names its shape only.
   defp describe_return(:ok), do: ":ok"
   defp describe_return(value) when is_atom(value), do: "the atom #{inspect(value)}"
-  defp describe_return({}), do: "an empty tuple"
-  defp describe_return(value) when is_tuple(value), do: "a tuple starting with #{inspect(elem(value, 0))}"
+
+  defp describe_return(value) when is_tuple(value) and is_atom(elem(value, 0)),
+    do: "a tuple starting with #{inspect(elem(value, 0))}"
+
+  defp describe_return(value) when is_tuple(value), do: "a tuple"
   defp describe_return(value) when is_map(value), do: "a map"
   defp describe_return(value) when is_list(value), do: "a list"
   defp describe_return(value) when is_binary(value), do: "a string"
