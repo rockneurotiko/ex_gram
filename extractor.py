@@ -37,6 +37,8 @@ API_FILE = "exports/tg_api.json"
 # The one pin: --check regenerates from this commit, and CI runs --check, so bumping the spec and
 # regenerating lib/ex_gram.ex cannot come apart. A commit rather than a tag, because a tag can move.
 SPEC_VERSION = "aa9f604f14e6c82845d1cf416c2784c438e22f95"
+START_MARKER = "# START AUTO GENERATED"
+END_MARKER = "# END AUTO GENERATED"
 
 
 def debug(t):
@@ -220,14 +222,14 @@ def generate_generic(model):
 
 
 def fetch_json(url):
-    """Nothing is generated from a fetch that did not answer, so an unreachable or rejected input
-    is an error here rather than an empty or stale definition further down."""
+    """Nothing is generated from a fetch that did not answer, so an unreachable, rejected or
+    non-JSON input is an error here rather than an empty or stale definition further down."""
     try:
         response = requests.get(url, timeout=30)
         response.raise_for_status()
-    except requests.RequestException as error:
+        return response.json()
+    except (requests.RequestException, ValueError) as error:
         raise SystemExit("could not fetch {}: {}".format(url, error))
-    return response.json()
 
 
 def get_definition(version):
@@ -245,13 +247,11 @@ def maybe_replace(text, path="lib/ex_gram.ex"):
     with open(path, "r") as f:
         current = f.read()
 
-    start_marker = "# START AUTO GENERATED"
-    end_marker = "# END AUTO GENERATED"
-    if start_marker not in current or end_marker not in current:
+    if START_MARKER not in current or END_MARKER not in current:
         raise SystemExit("{} has no generated region markers, refusing to overwrite it".format(path))
 
-    start = current[:current.find(start_marker)].strip()
-    end = current[current.find(end_marker) + len(end_marker):]
+    start = current[:current.find(START_MARKER)].strip()
+    end = current[current.find(END_MARKER) + len(END_MARKER):]
 
     with open(path, "w") as f:
         f.write(start + text + end)
@@ -336,6 +336,11 @@ end
     return text
 
 
+def region(text):
+    """The generated region of a file, so a difference outside it is not read as spec drift."""
+    return text[text.find(START_MARKER):text.find(END_MARKER)]
+
+
 def check(version):
     """Regenerate into a temporary directory and compare it with the committed file, so drift fails
     here and the working tree stays as it was. The comparison cannot be against stdout: --dry-run
@@ -366,11 +371,21 @@ def check(version):
         )
     )
     regions = sum(1 for line in diff if line.startswith("@@"))
-    lines = sum(1 for line in diff if line.startswith(("+", "-")) and not line.startswith(("+++", "---")))
-    print("\n".join(diff[:40]))
+    removed = sum(1 for line in diff if line.startswith("-") and not line.startswith("---"))
+    added = sum(1 for line in diff if line.startswith("+") and not line.startswith("+++"))
+    shown = 40
+    print("\n".join(diff[:shown]))
+    if len(diff) > shown:
+        print("... {} of {} diff lines shown".format(shown, len(diff)))
+    remedy = "Regenerate with --spec-version {} and commit the result".format(version)
+    if region(produced) == region(committed):
+        # Everything outside the region is copied from the committed file, so a difference there is
+        # whitespace the generator normalises, not the spec moving.
+        remedy = "The generated region matches, so this is whitespace outside it: run mix format"
     print(
-        "drift: {} differing regions, {} differing lines against {}@{}. Regenerate with "
-        "--spec-version {} and commit the result.".format(regions, lines, API_REPO, version, version)
+        "drift against {}@{}: regions {}, lines removed {}, lines added {}. {}".format(
+            API_REPO, version, regions, removed, added, remedy
+        )
     )
     return 1
 

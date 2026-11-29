@@ -50,6 +50,12 @@ jobs:
       - name: Compile deps
         run: mix deps.compile
 
+      - name: Check format
+        if: ${{ matrix.run_linters }}
+        run: mix format --check-formatted
+
+      # After the format check, because the generation check compares whole files: a whitespace
+      # slip in hand-written code would otherwise be reported as a spec difference.
       - name: Set up Python
         if: ${{ matrix.run_linters }}
         uses: actions/setup-python@v7
@@ -59,12 +65,9 @@ jobs:
       - name: Check generated code against the pinned spec
         if: ${{ matrix.run_linters }}
         run: |
-          python3 -m pip install --quiet requests
+          # Pinned: an unpinned install lets a new release change the check without a commit here.
+          python3 -m pip install --quiet "requests==2.34.2"
           python3 extractor.py --check
-
-      - name: Check format
-        if: ${{ matrix.run_linters }}
-        run: mix format --check-formatted
 
       - name: Run Credo
         if: ${{ matrix.run_linters }}

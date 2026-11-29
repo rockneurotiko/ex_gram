@@ -49,7 +49,9 @@ audit: deps-audit hex-audit
 #
 # The generation check needs Python with requests and a mix that can format, so it runs after
 # the dependencies are compiled. It fetches the pinned spec and fails when the spec is
-# unreachable, not only when the generated code has drifted.
+# unreachable, not only when the generated code has drifted. It runs after the format check,
+# because it compares whole files: a whitespace slip in hand-written code would otherwise be
+# reported as a spec difference.
 #
 # The workflow exports MIX_ENV=test, so this recipe does too: test/support is only on
 # the compile path in that env, and dialyzer would skip it in dev.
@@ -59,8 +61,8 @@ audit: deps-audit hex-audit
 [env('MIX_ENV', 'test')]
 ci: deps
     mix deps.compile
-    python3 extractor.py --check
     mix format --check-formatted
+    python3 extractor.py --check
     mix credo
     mix dialyzer
     mix test --warnings-as-errors
