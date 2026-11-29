@@ -1,6 +1,29 @@
 # Changelog
 
 ## Unreleased
+- Errors name the parameter instead of its position when a mandatory argument has the wrong type, and
+  every API error records the method that produced it in `metadata.method`, so a failure can be
+  attributed without instrumenting the call.
+- `ExGram.Error` gains `retry_after`, taken from the Bot API response parameters, and
+  `ExGram.Error.from_api_response/1` is the single constructor for API errors. `code`, `message` and
+  `metadata` keep their current values.
+- The default `handle_error/1` logs at error level and returns the error, so a handler whose send fails
+  is no longer silent. The not-handled sentinel is not logged.
+- Calling `ExGram.Dsl.edit/5` with an unknown edit kind raises `%ExGram.Error{code: :invalid_dsl_args}`
+  naming the argument, instead of a bare string, so a caller can rescue the library's own error type.
+- Polling waits `retry_after` when the Bot API rate limits a request, falls back to the polling interval
+  when the hint is missing, and stops the updates worker with `{:shutdown, {:authentication_failed, code}}`
+  on a rejected token instead of retrying forever.
+- `ExGram.Adapter.resolve/1` picks the adapter in one place: the call's `adapter:` option, then
+  `config :ex_gram, adapter:`, then `ExGram.Adapter.Req` when Req is loaded, then `ExGram.Adapter.Tesla`.
+  A bot refuses to start with `%ExGram.Error{code: :no_adapter}` when none of them can be used, and an
+  adapter that is not a loaded module exporting `request/4` is rejected with `:invalid_adapter`, instead
+  of failing with an undefined function on the first send.
+- A bot resolves its token from the `token:` option and then from `config :ex_gram, token:`. `nil`, an
+  empty string and any value that is not a string count as absent, and startup returns
+  `%ExGram.Error{code: :missing_token}` naming both sources, instead of registering a bot that never
+  receives anything.
+- The demo modules under `lib/examples/` are no longer compiled or shipped.
 
 ## [0.72.0]
 - Update the Bot API models. The new method `setMySettings` changes the bot settings that used to be
