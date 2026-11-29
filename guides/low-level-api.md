@@ -111,13 +111,16 @@ Use bang methods when you're confident the operation will succeed or when you wa
 
 ## Errors
 
-Every failure is an `ExGram.Error` struct, declared with `defexception`, so the plain
-function returns that struct in a tuple and the bang variant raises the same one. Its
-fields are:
+Every failure ExGram reports is an `ExGram.Error` struct, declared with `defexception`,
+so the plain function returns that struct in a tuple and the bang variant raises the same
+one. One failure is not reported at all: a call with `bot:` raises `ArgumentError` when
+`ExGram` is not started, because the token lookup asks `Registry.ExGram`, which does not
+exist yet, so neither form returns a tuple. Start `ExGram` in your supervision tree or
+pass `token:` instead. The struct's fields are:
 
 | Field | Type | Holds |
 | --- | --- | --- |
-| `code` | `number` or `atom` | Telegram's `error_code` when the Bot API answered, an atom for a failure that ExGram or the adapter classified, the transport reason when the request never got a response |
+| `code` | `number`, `atom` or a struct | Telegram's `error_code` when the Bot API answered, an atom for a failure that ExGram or the adapter classified, and the term the HTTP client returned when the request never got a response |
 | `message` | `any`, a `String.t()` in practice | Telegram's `description`, or the description ExGram wrote for the failure |
 | `metadata` | `any` | where the failure came from, see below; `nil` when ExGram rejected the call before sending anything |
 | `retry_after` | `non_neg_integer()` or `nil` | the seconds of flood control that Telegram asked to wait |
@@ -133,18 +136,24 @@ It is not the same shape for every failure:
   `parameters` is a map with the fields Telegram sent in the body's `parameters`, or `[]`
   when it sent none. `retry_after` is copied out of it.
 - **No Bot API error body arrived**: `%{method: ..., bot: ...}` and no `parameters`. A
-  transport failure arrives this way, with `code: :timeout` or `:econnrefused`, and so do
-  the failures ExGram classifies itself: a body that does not match its status
-  (`:response_status_not_match`), a body the adapter could not decode
+  transport failure arrives this way, and its `code` is the reason the HTTP client gave:
+  `:econnrefused` or `:timeout` through Tesla, `%Req.TransportError{reason: :econnrefused}`
+  through Req, which is the adapter a call resolves to when Req is loaded. So do the
+  failures ExGram classifies itself, each with an atom of its own: a body that does not
+  match its status (`:response_status_not_match`), a body the adapter could not decode
   (`:invalid_response_body`), and a call with no usable adapter (`:no_adapter`,
   `:invalid_adapter`).
 - **ExGram rejected the call before sending**: `metadata` is `nil` and `code` is `nil`.
-  A missing token and a parameter of the wrong type are reported like this.
+  A missing token and a parameter of the wrong type are reported like this. A call with
+  `bot:` whose registry is not running takes the raise described above instead.
 
 `:method` is the Bot API method name in camelCase, the way Telegram writes it. `:bot` is
-the `bot:` option of the call, `nil` when the token came from anywhere else. An adapter
-that built its own metadata keeps it: a map is merged with `:method` and `:bot`, so its
-own keys are still there, and a value that is not a map is kept under `:raw`.
+the `bot:` option of the call, `nil` when the token came from anywhere else. A call sent
+by a started bot through its answer DSL carries the bot name, because the DSL adds
+`bot:` when the call picks neither a token nor a bot. An adapter that built its own
+metadata keeps it: a map is merged with `:method` and `:bot`, so those two are
+overwritten with the call's own values and the adapter's other keys stay, and a value
+that is not a map is kept under `:raw`.
 
 ### Returning or raising
 
