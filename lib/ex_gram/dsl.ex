@@ -112,14 +112,19 @@ defmodule ExGram.Dsl do
   @doc """
   Queues an answer to the inline query with the given results.
 
+  A result is a struct of a concrete type, as in the example. `InlineQueryResult` is a
+  union of many result types with nothing in the data that tells them apart, so a plain
+  map cannot be cast into one and the sent answer comes back as `{:error, %ExGram.Error{}}`
+  instead of reaching the user.
+
   ```elixir
   def handle({:inline_query, %{query: query}}, context) do
     results = [
-      %{
+      %ExGram.Model.InlineQueryResultArticle{
         type: "article",
         id: "1",
         title: "You searched for \#{query}",
-        input_message_content: %{message_text: query}
+        input_message_content: %ExGram.Model.InputTextMessageContent{message_text: query}
       }
     ]
 
@@ -134,7 +139,8 @@ defmodule ExGram.Dsl do
 
   @doc """
   Queues an answer to the inline query with `ExGram.answer_inline_query/3` options, as the
-  cache time or a button switch.
+  cache time or a button switch. `results` holds the result structs built as in
+  `answer_inline_query/2`.
 
   ```elixir
   answer_inline_query(context, results, cache_time: 300, is_personal: true)
@@ -362,7 +368,7 @@ defmodule ExGram.Dsl do
   end
 
   @doc """
-  Deprecated, use `create_inline_keyboard/1` instead.
+  Deprecated, use `create_inline_keyboard/0` instead.
 
   Builds an inline keyboard whose only row is empty.
 
@@ -671,6 +677,7 @@ defmodule ExGram.Dsl do
 
   ```elixir
   def call(context, _opts) do
+    require Logger
     {:ok, type} = extract_update_type(context.update)
     Logger.info("Handling \#{type}")
     context
