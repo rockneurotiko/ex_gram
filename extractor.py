@@ -6,7 +6,7 @@ import os
 import requests
 
 
-DEBUG = True
+DEBUG = False
 
 # Telegram made chat_id optional on the methods that can send an ephemeral reply, so it can be
 # left out there. ExGram keeps it as the first positional argument and allows nil, which leaves
@@ -26,8 +26,8 @@ CHAT_ID_OPTION_METHODS = {
     "setGameScore",
     "stopMessageLiveLocation",
 }
-# The input is a pinned commit or tag of the spec repository, never a branch, so a regeneration
-# can be attributed to a spec change or to a change here.
+# The input is a commit or tag of the spec repository. The header records the commit it
+# resolves to, so a regeneration can be attributed to a spec change or to a change here.
 API_REPO = "rockneurotiko/telegram_api_json"
 API_FILE = "exports/tg_api.json"
 
@@ -219,28 +219,36 @@ def get_definition(version):
     return response.json()
 
 
-def version_date(version):
-    """The date of the pinned commit, so the same version always renders the same header."""
+def commit_and_date(version):
+    """The commit the version resolves to and its date, so the header names the immutable commit
+    that was used and the same version always renders the same text."""
     url = "https://api.github.com/repos/{}/commits/{}".format(API_REPO, version)
     response = requests.get(url)
     response.raise_for_status()
-    return response.json()["commit"]["committer"]["date"][:10]
+    commit = response.json()
+    return commit["sha"], commit["commit"]["committer"]["date"][:10]
 
 
 def maybe_replace(text):
-    new_text = ""
     with open("lib/ex_gram.ex", "r") as f:
         current = f.read()
-        start = current[:current.find("# START AUTO GENERATED")].strip()
-        end_ind = current.find("# END AUTO GENERATED") + 20
-        end = current[end_ind:]
-        new_text = start + text + end
 
-    if new_text:
+    start_marker = "# START AUTO GENERATED"
+    end_marker = "# END AUTO GENERATED"
+    if start_marker not in current or end_marker not in current:
+        raise SystemExit("lib/ex_gram.ex has no generated region markers, refusing to overwrite it")
+
+    start = current[:current.find(start_marker)].strip()
+    end = current[current.find(end_marker) + len(end_marker):]
+
+    with open("lib/ex_gram.ex", "w") as f:
+        f.write(start + text + end)
+
+    if os.system("mix format lib/ex_gram.ex") != 0:
         with open("lib/ex_gram.ex", "w") as f:
-            f.write(new_text)
+            f.write(current)
+        raise SystemExit("mix format failed, lib/ex_gram.ex is left as it was")
 
-    os.system("mix format lib/ex_gram.ex")
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Generate the ExGram methods and models from the Telegram Bot API spec.")
@@ -256,9 +264,10 @@ def parse_args():
 def main():
     args = parse_args()
     definition = get_definition(args.spec_version)
-    header = "# Generated from {}@{} on {}.".format(
-        API_REPO, args.spec_version, version_date(args.spec_version)
-    )
+    commit, date = commit_and_date(args.spec_version)
+    # A tag or an abbreviated commit is named next to the full commit it resolved to.
+    pin = commit if commit.startswith(args.spec_version) else "{} ({})".format(args.spec_version, commit)
+    header = "# Generated from {}@{} on {}.".format(API_REPO, pin, date)
 
     models = [generate_model(model) for model in definition['models']]
     methods = [generate_method(method) for method in definition['methods']]
