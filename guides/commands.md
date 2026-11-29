@@ -154,7 +154,7 @@ command(:help,
 )
 ```
 
-Spanish users see `/ayuda` in their menu. ExGram automatically registers `/ayuda` as a dispatch alias, so it routes to the same `:help` handler - no extra `handle` clause needed:
+Spanish users see `/ayuda` in their menu instead of `/help`. The `handle/2` clause matches the declared name, `:help`:
 
 ```elixir
 def handle({:command, :help, _msg}, context) do
@@ -250,7 +250,7 @@ defmodule MyBot do
     answer(context, "Welcome! Use /help for a list of commands.")
   end
 
-  # Handles both /help and /ayuda (Spanish alias)
+  # Handles the declared :help command
   def handle({:command, :help, _msg}, context) do
     answer(context, "Here is some help!")
   end

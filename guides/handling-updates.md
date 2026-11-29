@@ -75,8 +75,6 @@ def handle({:command, "othercommand", _msg}, context) do
 end
 ```
 
-The atom matters if you want to provide command translations or commands for different roles: a translated name such as `/ayuda` is registered as an alias of its declared command, so it also arrives as `:help`.
-
 Check the [commands guide](./commands.md) if you want to know more.
 
 ### Plain Text
@@ -107,8 +105,8 @@ defmodule MyBot.Bot do
   use ExGram.Bot, name: :my_bot
 
   # Define regex patterns
-  regex(:email, ~r/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/)
-  regex(:phone, ~r/\b\d{3}[-.]?\d{3}[-.]?\d{4}\b/)
+  regex(~r/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/, :email)
+  regex(~r/\b\d{3}[-.]?\d{3}[-.]?\d{4}\b/, :phone)
 
   def handle({:regex, :email, message}, context) do
     answer(context, "I detected an email address in your message!")

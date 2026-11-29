@@ -23,7 +23,7 @@ defmodule MyBot.Bot do
   # Add middleware at module level
   middleware(ExGram.Middleware.IgnoreUsername)
 
-  def handle({:command, :start, _}, context) do
+  def handle({:command, "start", _}, context) do
     # Handles both /start and /start@my_bot
     answer(context, "Welcome!")
   end
@@ -44,19 +44,19 @@ defmodule MyBot.Bot do
   use ExGram.Bot, name: :my_bot
 
   # Define middleware function
-  middleware(&log_updates/2)
+  middleware(&__MODULE__.log_updates/2)
 
   # Middleware function
   def log_updates(context, _opts) do
-    user = extract_user(context)
-    update_type = extract_update_type(context)
+    {:ok, user} = extract_user(context.update)
+    {:ok, update_type} = extract_update_type(context.update)
     
     Logger.info("Update from #{user.id}: #{update_type}")
     
     context  # Return context
   end
 
-  def handle({:command, :start, _}, context) do
+  def handle({:command, "start", _}, context) do
     answer(context, "Hello!")
   end
 end
@@ -68,10 +68,10 @@ For more complex logic, implement the `ExGram.Middleware` behaviour:
 
 ```elixir
 defmodule MyBot.AuthMiddleware do
-  @behaviour ExGram.Middleware
+  use ExGram.Middleware
 
   def call(context, opts) do
-    user = ExGram.Dsl.extract_user(context)
+    {:ok, user} = ExGram.Dsl.extract_user(context.update)
     
     if authorized?(user.id, opts) do
       # User is authorized, continue
@@ -135,10 +135,10 @@ Add custom data to `context.extra` for use in handlers:
 
 ```elixir
 defmodule MyBot.UserDataMiddleware do
-  @behaviour ExGram.Middleware
+  use ExGram.Middleware
 
   def call(context, _opts) do
-    user = ExGram.Dsl.extract_user(context)
+    {:ok, user} = ExGram.Dsl.extract_user(context.update)
     user_data = fetch_user_from_database(user.id)
     
     # Add to context.extra
@@ -180,8 +180,8 @@ defmodule MyBot.Bot do
   command("start", description: "Start the bot")
   command("help", description: "Get help")
   
-  regex(:email, ~r/\b[A-Za-z0-9._%+-]+@/)
-  regex(:url, ~r|https?://[^\s]+|)
+  regex(~r/\b[A-Za-z0-9._%+-]+@/, :email)
+  regex(~r|https?://[^\s]+|, :url)
 
   # Handlers match against registered commands/patterns
   def handle({:command, :start, _}, context), do: answer(context, "Hi!")
@@ -202,11 +202,11 @@ defmodule MyBot.Bot do
   use ExGram.Bot, name: :my_bot
 
   # Execution order: 1 → 2 → 3 → handler
-  middleware(&log_middleware/2)           # 1
+  middleware(&__MODULE__.log_middleware/2)  # 1
   middleware(MyBot.AuthMiddleware)        # 2
   middleware(ExGram.Middleware.IgnoreUsername)  # 3
 
-  def handle({:command, :start, _}, context) do
+  def handle({:command, "start", _}, context) do
     answer(context, "Hello!")
   end
 end
@@ -220,10 +220,11 @@ If middleware 2 halts, middleware 3 and the handler don't run.
 
 ```elixir
 defmodule MyBot.RateLimitMiddleware do
-  @behaviour ExGram.Middleware
+  use ExGram.Middleware
 
   def call(context, opts) do
-    user_id = ExGram.Dsl.extract_user(context).id
+    {:ok, user} = ExGram.Dsl.extract_user(context.update)
+    user_id = user.id
     limit = Keyword.get(opts, :per_minute, 10)
     
     case check_rate_limit(user_id, limit) do
@@ -248,10 +249,10 @@ end
 
 ```elixir
 defmodule MyBot.LanguageMiddleware do
-  @behaviour ExGram.Middleware
+  use ExGram.Middleware
 
   def call(context, _opts) do
-    user = ExGram.Dsl.extract_user(context)
+    {:ok, user} = ExGram.Dsl.extract_user(context.update)
     
     # Detect from user's Telegram language or database
     lang = user.language_code || "en"
@@ -265,7 +266,7 @@ end
 
 ```elixir
 def analytics_middleware(context, _opts) do
-  case ExGram.Dsl.extract_update_type(context) do
+  case ExGram.Dsl.extract_update_type(context.update) do
     :message ->
       if command = extract_command(context) do
         track_command(command)

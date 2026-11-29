@@ -26,7 +26,7 @@ defmodule MyBot.Bot do
   command("help", description: "Show help")
   
   # Declare regex patterns
-  regex(:email, ~r/\b[\w._%+-]+@[\w.-]+\.[A-Z|a-z]{2,}\b/)
+  regex(~r/\b[\w._%+-]+@[\w.-]+\.[A-Z|a-z]{2,}\b/, :email)
   
   # Add middlewares
   middleware(ExGram.Middleware.IgnoreUsername)
@@ -67,7 +67,7 @@ def handle({:command, "unknown", msg}, context)
 # Text messages
 def handle({:text, text, message}, context)
 
-# Regex patterns (define with: regex(:name, ~r/pattern/))
+# Regex patterns (define with: regex(~r/pattern/, :name))
 def handle({:regex, :email, message}, context)
 
 # Callback queries

@@ -138,7 +138,7 @@ When making direct ExGram method calls (outside the DSL), you **must** explicitl
 ```elixir
 def handle({:command, "notify_admin", _}, context) do
   admin_chat_id = get_admin_id()
-  user = extract_user(context)
+  {:ok, user} = extract_user(context.update)
 
   # CORRECT: Use context.name to identify the bot
   ExGram.send_message(
