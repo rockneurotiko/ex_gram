@@ -136,6 +136,8 @@ defmodule ExGram.DispatcherTest do
           assert :ok = ExGram.Test.push_update(bot_name, update("/context"))
         end)
 
+      # The answer was delivered, so the handler really returned the context rather than the sentinel.
+      assert [{:post, :send_message, _body}] = ExGram.Test.get_calls()
       assert log == ""
     end
   end
