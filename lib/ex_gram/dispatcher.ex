@@ -319,9 +319,9 @@ defmodule ExGram.Dispatcher do
     {:noreply, state}
   end
 
-  # A halt from either side stops the whole pipeline: a handler-side halt sets `halted`,
-  # `ExGram.Middleware.halt/1` sets `middleware_halted`. Every entry point asks this, so
-  # a halted request behaves the same however it arrived.
+  # A middleware can stop the pipeline by setting `halted` itself or by calling
+  # `ExGram.Middleware.halt/1`, which sets `middleware_halted`. Every entry point asks this,
+  # so a halted request behaves the same however it arrived.
   defp halted?(%Cnt{} = cnt), do: cnt.halted || cnt.middleware_halted
 
   @spec default_context(t()) :: Cnt.t()
@@ -440,12 +440,7 @@ defmodule ExGram.Dispatcher do
       try do
         result = fun.(%{cnt | middlewares: rest}, opts)
 
-        stop_meta = %{
-          bot: cnt.name,
-          middleware: fun,
-          context: result,
-          halted: result.halted || result.middleware_halted
-        }
+        stop_meta = %{bot: cnt.name, middleware: fun, context: result, halted: halted?(result)}
 
         ExGram.Telemetry.stop(:middleware, start_time, stop_meta)
         result
@@ -471,12 +466,7 @@ defmodule ExGram.Dispatcher do
         init_opts = module.init(opts)
         result = module.call(%{cnt | middlewares: rest}, init_opts)
 
-        stop_meta = %{
-          bot: cnt.name,
-          middleware: module,
-          context: result,
-          halted: result.halted || result.middleware_halted
-        }
+        stop_meta = %{bot: cnt.name, middleware: module, context: result, halted: halted?(result)}
 
         ExGram.Telemetry.stop(:middleware, start_time, stop_meta)
         result

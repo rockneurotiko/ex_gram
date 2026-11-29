@@ -1237,6 +1237,26 @@ defmodule ExGram.BotTest do
       refute_received {:handler_ran, _}
       assert ExGram.Test.get_calls() == []
     end
+
+    test "a middleware halt stops the handler for a direct call to the dispatcher", context do
+      bot_name = start_bot_for(context, HaltBot)
+
+      assert :halted = GenServer.call(bot_name, :payload)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+
+    test "the halted field stops the rest of the chain and the handler for a direct call", context do
+      bot_name = start_bot_for(context, HaltedBot)
+
+      assert :halted = GenServer.call(bot_name, :payload)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:middleware_ran, :second}
+      refute_received {:handler_ran, _}
+    end
   end
 
   # --- Adapter Selection ---
