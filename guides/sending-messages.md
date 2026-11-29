@@ -161,6 +161,9 @@ For now only `answer_document` has a DSL method, we'll add more DSL for sending 
 answer_document(context, {:file, "/path/to/document.txt"}, caption: "The report")
 ```
 
+The DSL takes a file id or `{:file, path}`: pass `{:file_content, content, filename}` to the
+low-level `ExGram.send_document/3`, because the `answer_document` functions reject it.
+
 ## Keyboards
 
 Create interactive buttons that users can press.
@@ -384,6 +387,7 @@ end
 Edit inline query result messages:
 
 ```elixir
+# query is the callback query, not the inline query
 edit(context, :inline, query, "Updated inline result", [])
 ```
 
@@ -468,9 +472,10 @@ end
 
 **Note:** `on_result/2` receives the result of the previous action. What you return will be treated as the new result of that action. 
 
-## Context Helper Functions
+## Update and Message Helper Functions
 
-ExGram provides helper functions to extract information from the context:
+ExGram provides helper functions to extract information from the update, or from the
+message it carries:
 
 ### `extract_id/1`
 

@@ -96,7 +96,7 @@ answer(context, "Hello", parse_mode: "Markdown")
 # Media
 answer_document(context, doc_id_or_file)
 
-# Other media goes through the low-level API
+# Other media goes through the low-level API and is sent immediately
 ExGram.send_photo(extract_id(context.update), photo_id_or_file)
 ExGram.send_video(extract_id(context.update), video_id_or_file)
 ExGram.send_audio(extract_id(context.update), audio_id_or_file)
@@ -120,7 +120,7 @@ answer_inline_query(context, results, cache_time: 300)
 edit(context, :inline, "New text")
 edit(context, :inline, "New text", reply_markup: markup)
 
-# Edit inline message
+# Edit inline message, query is the callback query, not the inline query
 edit(context, :inline, query, "New text", [])
 
 # Edit only keyboard
@@ -204,24 +204,24 @@ inspect(markup, custom_options: [verbose: true])
 # >
 ```
 
-## Context Extractors
+## Update and Message Extractors
 
 ```elixir
 # Chat/User info
 extract_id(msg)             # Chat ID (User ID in private chats and Chat ID in groups)
-extract_user(msg)           # User struct
-extract_chat(msg)           # Chat struct
+extract_user(msg)           # {:ok, user}, or :error
+extract_chat(msg)           # {:ok, chat}, or :error
 
 # Message info
 extract_message_id(msg)     # Message id from any message type
-extract_message_type(msg)   # :text, :photo, :document, etc.
+extract_message_type(msg)   # {:ok, :text}, {:ok, :photo}, etc.
 
 # Query info
 extract_callback_id(query)       # Callback query ID
 extract_inline_id_params(query)  # Inline message params
 
 # Update info
-extract_update_type(update)  # :message, :callback_query, etc.
+extract_update_type(update)  # {:ok, :message}, {:ok, :callback_query}, etc.
 extract_response_id(update)  # Response ID for editing
 ```
 
