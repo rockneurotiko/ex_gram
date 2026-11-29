@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Every generated method spec labels the trailing keyword argument `opts`, in the safe variant as well
+  as the bang variant. Before, the safe variant called it `options` and the bang variant `ops`, so
+  `send_poll/4` documented both its answer options and the keyword list as `options`. A mandatory
+  parameter keeps the name the Bot API gives it.
 - The Req and Tesla adapters classify a response through the single
   `ExGram.Adapter.response/1` instead of a copy each. A body the Req adapter cannot decode is
   `:invalid_response_body` instead of a transport failure, a Req transport failure now reads
