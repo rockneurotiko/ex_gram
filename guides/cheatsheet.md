@@ -30,12 +30,18 @@ defmodule MyBot.Bot do
   
   # Add middlewares
   middleware(ExGram.Middleware.IgnoreUsername)
-  middleware(&my_middleware/2)
+  # A function middleware is captured through the module, since a local
+  # capture is expanded before the function exists
+  middleware(&__MODULE__.my_middleware/2)
   
   # Init callback (optional)
-  def init(opts) do
+  def init(_opts) do
     # Setup before receiving updates
     :ok
+  end
+  
+  def my_middleware(context, _opts) do
+    context  # Return context
   end
   
   # Handlers
@@ -298,21 +304,29 @@ ExGram.get_chat_member(chat_id, user_id)
 ## Middleware
 
 ```elixir
-# Function middleware
-middleware(&my_middleware/2)
+defmodule MyBot.Bot do
+  use ExGram.Bot, name: :my_bot
 
-def my_middleware(context, opts) do
-  # Process context
-  context
+  # Function middleware, captured through the module
+  middleware(&__MODULE__.my_middleware/2)
+
+  def my_middleware(context, _opts) do
+    # Process context
+    context
+  end
+
+  # Module middleware
+  middleware(MyMiddleware)
+  middleware({MyMiddleware, [timeout: 5_000]})
+
+  # Built-in
+  middleware(ExGram.Middleware.IgnoreUsername)
 end
+```
 
-# Module middleware
-middleware(MyMiddleware)
-middleware({MyMiddleware, opts})
+In the context passed to a middleware or a handler:
 
-# Built-in
-middleware(ExGram.Middleware.IgnoreUsername)
-
+```elixir
 # Add information to the extra field in `t:ExGram.Cnt.t/0`
 context |> ExGram.Middleware.add_extra(:key, value)
 context |> ExGram.Middleware.add_extra(%{key1: value1, key2: value2})

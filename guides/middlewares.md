@@ -206,6 +206,11 @@ defmodule MyBot.Bot do
   middleware(MyBot.AuthMiddleware)        # 2
   middleware(ExGram.Middleware.IgnoreUsername)  # 3
 
+  def log_middleware(context, _opts) do
+    Logger.info("Handling update")
+    context
+  end
+
   def handle({:command, "start", _}, context) do
     answer(context, "Hello!")
   end
@@ -267,7 +272,7 @@ end
 ```elixir
 def analytics_middleware(context, _opts) do
   case ExGram.Dsl.extract_update_type(context.update) do
-    :message ->
+    {:ok, :message} ->
       if command = extract_command(context) do
         track_command(command)
       end
@@ -280,6 +285,11 @@ end
 defp extract_command(%{update: %{message: %{text: "/" <> cmd}}}), do: cmd
 defp extract_command(_), do: nil
 ```
+
+A middleware runs before the handler, so it sees the update as it arrives: the
+kind of update and the command as typed. The handler has not run yet, so the
+answers and responses it will produce cannot be observed here; tracking a
+command at this point records that it arrived, not what the handler did with it.
 
 ## Testing Middlewares
 
