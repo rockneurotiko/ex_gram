@@ -1,15 +1,12 @@
 #!/usr/bin/env python3
 
-import json
+import argparse
 import os
 
 import requests
-import pyperclip
 
 
 DEBUG = True
-REPLACE = True
-WEB = True
 
 # Telegram made chat_id optional on the methods that can send an ephemeral reply, so it can be
 # left out there. ExGram keeps it as the first positional argument and allows nil, which leaves
@@ -29,11 +26,10 @@ CHAT_ID_OPTION_METHODS = {
     "setGameScore",
     "stopMessageLiveLocation",
 }
-# Sometimes when fixing things on the API json, the CDN don't refresh fast, so change between this URLs to
-# get a more recent one
-URL = "https://raw.githubusercontent.com/rockneurotiko/telegram_api_json/master/exports/tg_api.json"
-# URL = "https://raw.githack.com/rockneurotiko/telegram_api_json/master/exports/tg_api.json"
-# URL = "https://raw.githack.com/rockneurotiko/telegram_api_json/master/exports/tg_api_pretty.json"
+# The input is a pinned commit or tag of the spec repository, never a branch, so a regeneration
+# can be attributed to a spec change or to a change here.
+API_REPO = "rockneurotiko/telegram_api_json"
+API_FILE = "exports/tg_api.json"
 
 
 def debug(t):
@@ -216,26 +212,22 @@ def generate_generic(model):
   end""".format(name, name, types_s, types_t, "{}", types_s, primitive_fn)
 
 
-def definition_from_web():
-    return requests.get(URL).json()
+def get_definition(version):
+    url = "https://raw.githubusercontent.com/{}/{}/{}".format(API_REPO, version, API_FILE)
+    response = requests.get(url)
+    response.raise_for_status()
+    return response.json()
 
 
-def definition_from_file():
-    with open("tg_api.json") as f:
-        return json.load(f)
-
-
-def get_definition():
-    if WEB:
-        return definition_from_web()
-
-    return definition_from_file()
+def version_date(version):
+    """The date of the pinned commit, so the same version always renders the same header."""
+    url = "https://api.github.com/repos/{}/commits/{}".format(API_REPO, version)
+    response = requests.get(url)
+    response.raise_for_status()
+    return response.json()["commit"]["committer"]["date"][:10]
 
 
 def maybe_replace(text):
-    if not REPLACE:
-        return
-
     new_text = ""
     with open("lib/ex_gram.ex", "r") as f:
         current = f.read()
@@ -250,8 +242,23 @@ def maybe_replace(text):
 
     os.system("mix format lib/ex_gram.ex")
 
+def parse_args():
+    parser = argparse.ArgumentParser(description="Generate the ExGram methods and models from the Telegram Bot API spec.")
+    parser.add_argument(
+        "--spec-version",
+        required=True,
+        help="Commit or tag of {} to generate from, for example {}.".format(API_REPO, "0.9.6"),
+    )
+    parser.add_argument("--dry-run", action="store_true", help="Print the result without writing lib/ex_gram.ex.")
+    return parser.parse_args()
+
+
 def main():
-    definition = get_definition()
+    args = parse_args()
+    definition = get_definition(args.spec_version)
+    header = "# Generated from {}@{} on {}.".format(
+        API_REPO, args.spec_version, version_date(args.spec_version)
+    )
 
     models = [generate_model(model) for model in definition['models']]
     methods = [generate_method(method) for method in definition['methods']]
@@ -263,6 +270,8 @@ def main():
 
     text = """
 # START AUTO GENERATED
+
+{}
 
 # ----------METHODS-----------
 
@@ -291,11 +300,12 @@ defmodule Model do
 end
 
 # END AUTO GENERATED
-""".format(methods_str, len(methods), models_str, len(models), generics_str, len(generics))
+""".format(header, methods_str, len(methods), models_str, len(models), generics_str, len(generics))
 
     print(text)
-    pyperclip.copy(text)
-    maybe_replace(text)
+
+    if not args.dry_run:
+        maybe_replace(text)
 
 if __name__ == "__main__":
     main()
