@@ -24,6 +24,9 @@
   `%ExGram.Error{code: :missing_token}` naming both sources, instead of registering a bot that never
   receives anything.
 - The demo modules under `lib/examples/` are no longer compiled or shipped.
+- A handler that returns anything other than the context now logs a warning naming the handler and the
+  shape of the returned value, instead of discarding its queued answers silently. The dispatcher's return
+  value is unchanged.
 
 ## [0.72.0]
 - Update the Bot API models. The new method `setMySettings` changes the bot settings that used to be

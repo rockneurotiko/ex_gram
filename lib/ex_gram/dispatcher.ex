@@ -38,6 +38,8 @@ defmodule ExGram.Dispatcher do
   alias ExGram.Model
   alias OpentelemetryExGram.Propagator
 
+  require Logger
+
   @type init_opts() :: [
           setup_commands: boolean(),
           handler_mode: :sync | :async | nil,
@@ -517,6 +519,11 @@ defmodule ExGram.Dispatcher do
           handle_responses(responses, state)
 
         _ ->
+          Logger.warning(
+            "Handler #{inspect(module)}.#{method}/2 returned #{describe_return(result)} instead of a context, " <>
+              "so the answers it queued were discarded"
+          )
+
           :noop
       end
     rescue
@@ -529,6 +536,17 @@ defmodule ExGram.Dispatcher do
         :erlang.raise(kind, reason, __STACKTRACE__)
     end
   end
+
+  # The returned value can be large or hold user data, so the warning names its shape only.
+  defp describe_return(:ok), do: ":ok"
+  defp describe_return(value) when is_atom(value), do: "the atom #{inspect(value)}"
+  defp describe_return({}), do: "an empty tuple"
+  defp describe_return(value) when is_tuple(value), do: "a tuple starting with #{inspect(elem(value, 0))}"
+  defp describe_return(value) when is_map(value), do: "a map"
+  defp describe_return(value) when is_list(value), do: "a list"
+  defp describe_return(value) when is_binary(value), do: "a string"
+  defp describe_return(value) when is_number(value), do: "a number"
+  defp describe_return(_value), do: "a value that is not a context"
 
   defp handle_responses([], _state), do: []
 

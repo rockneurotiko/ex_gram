@@ -1,0 +1,78 @@
+defmodule ExGram.DispatcherTest do
+  use ExUnit.Case, async: false
+  use ExGram.Test
+
+  import ExGram.TestHelpers
+
+  @moduletag :capture_log
+
+  defmodule ReturnValueBot do
+    @moduledoc false
+    use ExGram.Bot, name: :dispatcher_return_value_bot
+
+    command("ok")
+    command("tuple")
+    command("context")
+
+    def handle({:command, :ok, _}, context) do
+      answer(context, "dropped")
+      :ok
+    end
+
+    def handle({:command, :tuple, _}, context) do
+      answer(context, "dropped")
+      {:ignored, context}
+    end
+
+    def handle({:command, :context, _}, context) do
+      answer(context, "kept")
+    end
+  end
+
+  setup context do
+    {bot_name, _} = ExGram.Test.start_bot(context, ReturnValueBot)
+    {:ok, bot_name: bot_name}
+  end
+
+  defp update(text) do
+    build_update(%{message: build_message(%{chat: build_chat(%{id: 123}), text: text})})
+  end
+
+  describe "handler return value" do
+    test "warns with the module and the atom when the handler returns :ok", %{bot_name: bot_name} do
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert :ok = ExGram.Test.push_update(bot_name, update("/ok"))
+        end)
+
+      assert log =~ "ReturnValueBot"
+      assert log =~ ":ok"
+    end
+
+    test "warns with the first tuple element when the handler returns a tuple", %{bot_name: bot_name} do
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert :ok = ExGram.Test.push_update(bot_name, update("/tuple"))
+        end)
+
+      assert log =~ "ReturnValueBot"
+      assert log =~ ":ignored"
+    end
+
+    test "logs nothing when the handler returns the context", %{bot_name: bot_name} do
+      ExGram.Test.stub(:send_message, %{
+        message_id: 1,
+        chat: %{id: 123, type: "private"},
+        date: 0,
+        text: "kept"
+      })
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert :ok = ExGram.Test.push_update(bot_name, update("/context"))
+        end)
+
+      assert log == ""
+    end
+  end
+end
