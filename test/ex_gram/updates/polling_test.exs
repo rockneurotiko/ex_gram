@@ -112,10 +112,14 @@ defmodule ExGram.Updates.PollingTest do
   end
 
   test "an authentication error stops the worker with the error code in the reason" do
-    ExGram.Test.stub_error(:get_updates, error(401, nil))
+    test_pid = self()
+    ExGram.Test.stub(:get_updates, gated_error(test_pid, {:error, error(401, nil)}))
 
     {supervisor, pid} = start_polling_supervised()
     ref = Process.monitor(pid)
+
+    assert_receive {:fetch, _}, @fetch_window
+    send(pid, :release)
 
     assert_receive {:DOWN, ^ref, :process, ^pid, reason}, @fetch_window
 
@@ -126,15 +130,13 @@ defmodule ExGram.Updates.PollingTest do
 
   test "a stopped worker is not restarted by its supervisor" do
     test_pid = self()
-    ExGram.Test.stub(:get_updates, recording_fetch(test_pid, {:error, error(401, nil)}))
+    ExGram.Test.stub(:get_updates, gated_error(test_pid, {:error, error(401, nil)}))
 
     {supervisor, pid} = start_polling_supervised()
-
-    # The worker can stop as soon as the fetch returns, so it is monitored before waiting
-    # for that fetch: a monitor taken afterwards can arrive as :noproc.
     ref = Process.monitor(pid)
 
     assert_receive {:fetch, _}, @fetch_window
+    send(pid, :release)
 
     assert_receive {:DOWN, ^ref, :process, ^pid, {:shutdown, {:authentication_failed, 401}}},
                    @fetch_window
@@ -154,6 +156,21 @@ defmodule ExGram.Updates.PollingTest do
     fn _body ->
       send(test_pid, {:fetch, System.monotonic_time(:millisecond)})
       response
+    end
+  end
+
+  # The worker's first fetch is 100 ms after init, so an ungated error can stop it before the
+  # test installs its monitor: the response waits for :release instead. The timeout only ends
+  # a run that fails before releasing it.
+  defp gated_error(test_pid, response) do
+    fn _body ->
+      send(test_pid, {:fetch, System.monotonic_time(:millisecond)})
+
+      receive do
+        :release -> response
+      after
+        @fetch_window -> response
+      end
     end
   end
 
