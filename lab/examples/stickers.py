@@ -33,8 +33,10 @@ def step(label):
 
 def cmd(text, prefix, wait=10):
     mid = s.send(BOT, text)
+    if not mid:
+        return None  # a failed send must not let an older reply satisfy the check
     time.sleep(wait)
-    return next((m for m in s.latest(BOT, 10) if m["id"] > (mid or 0) and (m["text"] or "").startswith(prefix)), None)
+    return next((m for m in s.latest(BOT, 10) if m["id"] > mid and (m["text"] or "").startswith(prefix)), None)
 
 
 try:
@@ -93,5 +95,8 @@ try:
 finally:
     r = subprocess.run([str(LAB / "bin" / "lab"), "call", "test", "delete_sticker_set", f'["{SET}"]'], capture_output=True, text=True)
     left = subprocess.run([str(LAB / "bin" / "lab"), "call", "test", "get_sticker_set", f'["{SET}"]'], capture_output=True, text=True)
-    s.check("cleanup: throwaway set does not exist", '"ok":false' in left.stdout or '"error"' in left.stdout, left.stdout[:200])
+    # Only the missing-set answer proves the cleanup worked: an authorization, rate-limit or
+    # transport error would otherwise be read as the set being gone.
+    missing = "STICKERSET_INVALID" in left.stdout or "STICKERSET_NOT_FOUND" in left.stdout
+    s.check("cleanup: throwaway set does not exist", '"ok":false' in left.stdout and missing, left.stdout[:200])
     s.finish()

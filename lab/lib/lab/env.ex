@@ -4,8 +4,13 @@ defmodule Lab.Env do
   @keys ~w(TEST_BOT_TOKEN TEST_SECRETARY_BOT_TOKEN TEST_API_ID TEST_API_HASH)
   @doctor "run lab/bin/doctor"
 
-  @doc "The env file in use: LAB_ENV_FILE, else the root .env."
-  def file, do: System.get_env("LAB_ENV_FILE") || Path.join(System.get_env("LAB_ROOT", ".."), ".env")
+  @doc "The env file in use: LAB_ENV_FILE (relative paths from the repo root), else the root .env."
+  def file do
+    case System.get_env("LAB_ENV_FILE") do
+      nil -> Path.join(System.get_env("LAB_ROOT", ".."), ".env")
+      path -> Path.expand(path, System.get_env("LAB_ROOT", ".."))
+    end
+  end
 
   @doc "Loads KEY=VALUE lines of the env file into the process env (existing values win). `{:error, :missing}` if absent."
   def load(path \\ file()) do
@@ -14,7 +19,8 @@ defmodule Lab.Env do
           [k, v] <- [String.split(String.trim(line), "=", parts: 2)],
           not String.starts_with?(k, "#") do
         v = v |> String.trim() |> String.trim("\"") |> String.trim("'")
-        if System.get_env(k) in [nil, ""], do: System.put_env(String.trim(k), v)
+        k = String.trim(k)
+        if System.get_env(k) in [nil, ""], do: System.put_env(k, v)
       end
 
       :ok
@@ -53,4 +59,15 @@ defmodule Lab.Env do
     # Any bot token shape, for tokens that are not in the environment (a typo, another bot).
     Regex.replace(~r/\b\d{6,}:[A-Za-z0-9_-]{30,}/, string, "[REDACTED]")
   end
+
+  @doc """
+  Replaces every secret value in every string of a term, before it is JSON encoded.
+
+  Redacting the encoded text instead can land a replacement inside a number, turning the
+  line into invalid JSON (`"offset":[REDACTED]`) that the evidence reader then rejects.
+  """
+  def redact_term(term) when is_map(term), do: Map.new(term, fn {k, v} -> {k, redact_term(v)} end)
+  def redact_term(term) when is_list(term), do: Enum.map(term, &redact_term/1)
+  def redact_term(term) when is_binary(term), do: redact(term)
+  def redact_term(term), do: term
 end

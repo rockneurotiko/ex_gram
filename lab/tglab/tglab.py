@@ -65,7 +65,7 @@ def load_dotenv(path):
             os.environ[key] = value
 
 
-ENV_FILE = pathlib.Path(os.environ.get("LAB_ENV_FILE") or ROOT / ".env")
+ENV_FILE = ROOT / (os.environ.get("LAB_ENV_FILE") or ".env")
 load_dotenv(ENV_FILE)
 
 
@@ -150,7 +150,10 @@ class Run:
         self.events.flush()
 
     def rpc(self, name, request, result, m0, ok):
-        body = dumps(result) if ok else None
+        # Redacted before truncating: redact() cannot descend into the head string, so a
+        # personal field past the cap would stay readable in tglab.jsonl. The intermediate
+        # serialization is unscubbed so it always parses; dumps() scrubs the result below.
+        body = dumps(redact(json.loads(json.dumps(result, default=ser)))) if ok else None
         if ok and body and len(body) > MAX_RPC_BYTES:
             body = dumps({"truncated": True, "bytes": len(body), "head": body[:MAX_RPC_BYTES]})
         self.event(
@@ -231,12 +234,14 @@ class Lab:
 
         async def traced(sender, request, ordered=False, flood_sleep_threshold=None):
             name = type(request).__name__
-            if name in SEND_RPCS:
-                gap = await asyncio.to_thread(lab.pace.wait)
-                if gap > 0:
-                    run.event("pace", rpc=name, sleep_s=round(gap, 3))
             attempt = 0
             while True:
+                # Inside the loop: a retry after a flood wait is a send of its own and must
+                # respect the same interval.
+                if name in SEND_RPCS:
+                    gap = await asyncio.to_thread(lab.pace.wait)
+                    if gap > 0:
+                        run.event("pace", rpc=name, sleep_s=round(gap, 3))
                 m0 = time.monotonic()
                 try:
                     res = await orig(sender, request, ordered=ordered, flood_sleep_threshold=0)
@@ -423,12 +428,14 @@ async def cmd_login_finish(lab, a):
     await client.connect()
     try:
         try:
+            # No sign-up path: Telethon 1.46 raises ValueError from sign_up() because
+            # third-party applications may not register numbers. A number without an
+            # account is reported by PhoneNumberUnoccupiedError instead.
             me = await client.sign_in(phone=st["phone"], code=a.code, phone_code_hash=st["hash"])
         except errors.PhoneNumberUnoccupiedError:
-            if not a.allow_signup:
-                raise
-            me = await client.sign_up(code=a.code, first_name=a.first_name,
-                                      phone=st["phone"], phone_code_hash=st["hash"])
+            raise NotAuthorized(
+                f"no Telegram account for {st['phone']}; the lab logs in to an existing one, it does not sign up"
+            ) from None
         except errors.SessionPasswordNeededError:
             pw = sys.stdin.readline().rstrip("\n") if a.password_stdin else None
             if not pw:
@@ -480,17 +487,27 @@ async def wait_new(client, chat, after, timeout, count, from_id, poll):
     deadline = time.monotonic() + timeout
     found, seen = [], set()
     while time.monotonic() < deadline and len(found) < count:
-        msgs = await client.get_messages(chat, limit=50, min_id=after)
-        for m in sorted(msgs, key=lambda x: x.id):
-            if m.id in seen or m.out or (from_id and m.sender_id != from_id):
-                continue
-            seen.add(m.id)
-            found.append(m)
-            if len(found) >= count:
+        # Page backwards from the newest: one request returns at most 100 messages, and a
+        # fixed page would hand back the same newest ones on every poll. max_id starts at 0,
+        # Telethon's "no upper bound", because it compares it as a number.
+        newest = 0
+        while len(found) < count:
+            msgs = await client.get_messages(chat, limit=min(100, count - len(found)),
+                                             min_id=after, max_id=newest)
+            if not msgs:
                 break
+            for m in sorted(msgs, key=lambda x: x.id):
+                if m.id in seen or m.out or (from_id and m.sender_id != from_id):
+                    continue
+                seen.add(m.id)
+                found.append(m)
+                if len(found) >= count:
+                    break
+            newest = min(m.id for m in msgs)
         if len(found) < count:
             await asyncio.sleep(poll)
-    return found
+    # Pages are walked newest first, so the result is put back in arrival order.
+    return sorted(found, key=lambda m: m.id)
 
 
 async def cmd_wait(lab, a):
@@ -700,8 +717,6 @@ def build_parser():
     s = sub.add_parser("login-finish", help="submit the code (and optional 2FA password on stdin)")
     s.add_argument("--code", required=True)
     s.add_argument("--password-stdin", action="store_true")
-    s.add_argument("--allow-signup", action="store_true", help="create the account if the number is unused")
-    s.add_argument("--first-name", default="Lab")
 
     sub.add_parser("me", help="show the logged-in account")
 
@@ -802,11 +817,13 @@ def main(argv=None):
         return fail(run, "timeout", str(e), EXIT["timeout"])
     except (LookupError, ValueError) as e:
         return fail(run, "bad_input", str(e), EXIT["error"])
-    except errors.RPCError as e:
-        return fail(run, "rpc_error", str(e), EXIT["error"], rpc_code=getattr(e, "code", None))
+    # Before the RPCError clause: these are UnauthorizedError, hence RPCError subclasses, and
+    # Python takes the first matching clause.
     except (errors.AuthKeyUnregisteredError, errors.SessionRevokedError, errors.SessionExpiredError,
             errors.UserDeactivatedError, errors.UserDeactivatedBanError) as e:
         return fail(run, "not_authorized", f"session no longer valid ({type(e).__name__}); run lab/bin/doctor; the human must log in again", EXIT["not_authorized"])
+    except errors.RPCError as e:
+        return fail(run, "rpc_error", str(e), EXIT["error"], rpc_code=getattr(e, "code", None))
     except Exception as e:  # keep stdout JSON even for unexpected failures
         return fail(run, type(e).__name__, str(e), EXIT["error"])
 

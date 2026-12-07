@@ -7,10 +7,11 @@ defmodule Lab.CLI do
   @doctor "run lab/bin/doctor"
 
   def main(argv) do
-    Lab.start()
-
     {result, code} =
       try do
+        # Inside the boundary: opening the run directory can fail (an unwritable LAB_RUNS),
+        # and the caller is promised one JSON object either way.
+        Lab.start()
         {{:ok, run(argv)}, 0}
       catch
         :throw, {:doctor, data, code} -> {{:ok, data}, code}
@@ -19,7 +20,7 @@ defmodule Lab.CLI do
       end
 
     {result, code} = normalize(result, code)
-    Lab.finish()
+    if Evidence.run_dir(), do: Lab.finish()
 
     out =
       case result do
@@ -28,7 +29,7 @@ defmodule Lab.CLI do
       end
 
     out = Map.merge(out, %{evidence: Evidence.run_dir(), lib: Evidence.lib()})
-    IO.puts(out |> Evidence.plain() |> Jason.encode!() |> Env.redact())
+    IO.puts(out |> Evidence.plain() |> Env.redact_term() |> Jason.encode!())
     System.halt(code)
   end
 

@@ -13,6 +13,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -38,11 +39,12 @@ os.environ["LAB_OWNER_ID"] = str(OWNER_ID)
 
 
 def env_id(name):
-    """Chat ids live in the root .env; ids are not secrets, nothing else is read."""
-    for line in (ROOT / ".env").read_text().splitlines():
+    """Chat ids live in the env file in use (LAB_ENV_FILE, else the root .env); ids are not secrets."""
+    path = ROOT / (os.environ.get("LAB_ENV_FILE") or ".env")
+    for line in path.read_text().splitlines():
         if line.startswith(name + "="):
             return int(line.split("=", 1)[1].strip())
-    raise SystemExit(json.dumps({"ok": False, "error": f"{name} missing from .env"}))
+    raise SystemExit(json.dumps({"ok": False, "error": f"{name} missing from {path}"}))
 
 
 class Scenario:
@@ -55,6 +57,7 @@ class Scenario:
         self.results = []
         self.proc = None
         self.out = None
+        self.out_path = None
         self.run_dir = None
         self.tg_env = dict(os.environ)
 
@@ -68,8 +71,10 @@ class Scenario:
         cmd += ["bot", str(LAB / "examples" / file), module, "--for", str(secs)]
         if allowed:
             cmd += ["--allowed", ",".join(allowed)]
-        self.out = open(f"/tmp/lab-{self.area}.out", "w")
-        os.chmod(self.out.name, 0o600)  # a killed poller dumps its state, token included
+        # mkstemp: the name is unpredictable and the file already exists 0600, so a symlink
+        # planted in /tmp cannot be followed. A killed poller dumps its state, token included.
+        fd, self.out_path = tempfile.mkstemp(prefix=f"lab-{self.area}-", suffix=".out")
+        self.out = os.fdopen(fd, "w")  # fdopen's .name is the fd number, the path is kept above
         self.proc = subprocess.Popen(cmd, stdout=self.out, stderr=subprocess.STDOUT, cwd=ROOT)
         atexit.register(self._stop)  # never leave a poller behind
         for _ in range(240):
@@ -84,12 +89,12 @@ class Scenario:
                     return
             if self.proc.poll() is not None:
                 break
-        raise SystemExit(json.dumps({"ok": False, "error": "bot did not start", "log": self.out.name}))
+        raise SystemExit(json.dumps({"ok": False, "error": "bot did not start", "log": self.out_path}))
 
     def stop_bot(self):
         self._stop()
-        if self.out and os.path.exists(self.out.name):
-            os.unlink(self.out.name)
+        if self.out_path and os.path.exists(self.out_path):
+            os.unlink(self.out_path)
 
     def _stop(self):
         if self.proc and self.proc.poll() is None:

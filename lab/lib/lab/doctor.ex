@@ -54,7 +54,8 @@ defmodule Lab.Doctor do
     sec = bot_checks(:secretary)
     same = same_bot(test, sec)
     {conn_checks, owner} = connection_checks(sec)
-    probe = if probe?, do: [probe_check(test, sec, owner)], else: []
+    ready? = Enum.all?([env_check] ++ test.checks ++ sec.checks ++ same ++ conn_checks, & &1.ok)
+    probe = if probe?, do: [probe_check(test, sec, owner, ready?)], else: []
 
     checks =
       [env_check] ++
@@ -281,14 +282,19 @@ defmodule Lab.Doctor do
     end
   end
 
-  defp probe_check(%{me: nil}, _, _),
+  defp probe_check(_test, _sec, _owner, false),
+    do: probe_result(false, "not run: a check above failed", "Fix the failed checks first.", :agent)
+
+  defp probe_check(%{me: nil}, _, _, _),
     do: probe_result(false, "not run: test bot token is not usable", "Fix the token checks first.", :agent)
 
-  defp probe_check(_, _, nil),
+  defp probe_check(_, _, nil, _),
     do: probe_result(false, "not run: no business connection", "Fix the business connection first.", :agent)
 
-  defp probe_check(%{me: test}, _sec, _owner) do
-    {:ok, pid} = ProbeBot.start_link(method: :polling, token: Env.token(:test))
+  defp probe_check(%{me: test}, _sec, _owner, _) do
+    # delete_webhook: false keeps a webhook this bot may belong to another deployment: the
+    # probe is a read-only round trip and must not remove anything it did not set.
+    {:ok, pid} = ProbeBot.start_link(method: :polling, token: Env.token(:test), delete_webhook: false)
     Process.sleep(1500)
     tag = "lab-probe-#{System.unique_integer([:positive])}"
 

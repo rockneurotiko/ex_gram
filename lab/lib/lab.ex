@@ -81,7 +81,8 @@ defmodule Lab do
   def say(opts) do
     opts = Map.new(opts)
     {text, rest} = Map.pop!(opts, :text)
-    rest = Map.put_new(rest, :business_connection_id, connection_id())
+    # put_new_lazy: an explicit id must not trigger a discovery round trip to Telegram.
+    rest = Map.put_new_lazy(rest, :business_connection_id, &connection_id/0)
     ExGram.send_message(test_id(), text, Keyword.new(rest) ++ as(:secretary))
   end
 
@@ -104,11 +105,16 @@ defmodule Lab do
                as(:secretary)
            ) do
         {:ok, ups} ->
-          ack(:secretary, ups)
+          case Enum.find(ups, &reply_from_test?/1) do
+            nil ->
+              ack(:secretary, ups)
+              do_wait(deadline)
 
-          case Enum.find_value(ups, &reply_from_test/1) do
-            nil -> do_wait(deadline)
-            msg -> {:ok, msg}
+            update ->
+              # Confirm only up to the reply that is returned: a second reply in the same
+              # batch must survive for the next wait.
+              ack(:secretary, ups, update.update_id)
+              {:ok, update.business_message}
           end
 
         {:error, _} = e ->
@@ -117,11 +123,8 @@ defmodule Lab do
     end
   end
 
-  defp reply_from_test(%{business_message: %{from: %{id: id}} = m}) do
-    if id == test_id(), do: m
-  end
-
-  defp reply_from_test(_), do: nil
+  defp reply_from_test?(%{business_message: %{from: %{id: id}}}), do: id == test_id()
+  defp reply_from_test?(_), do: false
 
   @doc "Drops pending updates on both bots."
   def drain do
@@ -134,9 +137,15 @@ defmodule Lab do
     # An empty list restores Telegram's default subscription, which it otherwise remembers per bot:
     # restricting the test bot here would silently stop its callback queries.
     allowed = if who == :secretary, do: @updates ++ ["message"], else: []
+    # offset: -1 forgets the updates it does not return, and a pending business_connection can
+    # hold the only copy of the connection id, so it is cached first.
+    if who == :secretary, do: remember_pending_connection()
 
     with {:ok, ups} <- ExGram.get_updates([offset: -1, timeout: 0, allowed_updates: allowed] ++ as(who)) do
-      {:ok, ack(who, ups)}
+      case ack(who, ups) do
+        :ok -> {:ok, :ok}
+        {:error, _} = e -> e
+      end
     end
   end
 
@@ -148,13 +157,24 @@ defmodule Lab do
     end
   end
 
-  defp ack(_who, []), do: :ok
+  defp ack(who, ups, upto \\ nil)
 
-  defp ack(who, ups) do
+  defp ack(_who, [], _upto), do: :ok
+
+  defp ack(who, ups, upto) do
     if who == :secretary, do: remember_connection(ups)
-    last = ups |> Enum.map(& &1.update_id) |> Enum.max()
-    # confirms everything up to `last` so it is not delivered again
-    ExGram.get_updates([offset: last + 1, timeout: 0, limit: 1] ++ as(who))
+    last = upto || Enum.max(Enum.map(ups, & &1.update_id))
+    # confirms everything up to `last` so the rest is delivered again
+    case ExGram.get_updates([offset: last + 1, timeout: 0, limit: 1] ++ as(who)) do
+      {:ok, _} -> :ok
+      {:error, _} = e -> e
+    end
+  end
+
+  defp remember_pending_connection do
+    with {:ok, ups} <- ExGram.get_updates([timeout: 0, allowed_updates: @updates] ++ as(:secretary)),
+         do: remember_connection(ups)
+
     :ok
   end
 

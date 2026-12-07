@@ -21,14 +21,19 @@ defmodule StickerBot do
 
   # /upload <path>: the same file as {:file, path} and as {:file_content, ...}
   def handle({:command, :upload, msg}, cnt) do
-    path = String.trim(msg.text)
-    r1 = ExGram.send_sticker(msg.chat.id, {:file, path}, bot: bot_name(cnt))
+    # The bot polls as itself, so anyone can message it; only the owner drives a command.
+    if owner?(msg) do
+      path = String.trim(msg.text)
+      r1 = ExGram.send_sticker(msg.chat.id, {:file, path}, bot: bot_name(cnt))
 
-    r2 =
-      ExGram.send_sticker(msg.chat.id, {:file_content, File.read!(path), "up.webp"}, bot: bot_name(cnt))
+      r2 =
+        ExGram.send_sticker(msg.chat.id, {:file_content, File.read!(path), "up.webp"}, bot: bot_name(cnt))
 
-    Lab.note("upload file=#{summ(r1)} content=#{summ(r2)}")
-    answer(cnt, "upload #{tag(r1)} #{tag(r2)}")
+      Lab.note("upload file=#{summ(r1)} content=#{summ(r2)}")
+      answer(cnt, "upload #{tag(r1)} #{tag(r2)}")
+    else
+      answer(cnt, "upload refused")
+    end
   end
 
   def handle({:command, :set, msg}, cnt) do
@@ -50,6 +55,13 @@ defmodule StickerBot do
 
   # /mgmt <png1> <png2>: the whole lifecycle of a throwaway set owned by the owner, cleaned up in every outcome
   def handle({:command, :mgmt, msg}, cnt) do
+    if owner?(msg), do: mgmt(msg, cnt), else: answer(cnt, "mgmt refused")
+  end
+
+  def handle(_, cnt), do: cnt
+
+  # The owner check is not guard-friendly, so the body sits in a private function.
+  defp mgmt(msg, cnt) do
     [p1, p2] = String.split(msg.text)
     b = [bot: bot_name(cnt)]
     ExGram.delete_sticker_set(set_name(), b)
@@ -90,8 +102,6 @@ defmodule StickerBot do
     answer(cnt, "mgmt done")
   end
 
-  def handle(_, cnt), do: cnt
-
   # InputSticker documents {:file, path} and {:file_content, bin, name} in its sticker field: try both
   # as they are, each in its own set, and record what the library does with them
   defp nested(p1, p2, b) do
@@ -111,7 +121,7 @@ defmodule StickerBot do
       step("nested #{label} in InputSticker", result)
       # A name is not reusable right after a delete (add_sticker_to_set then answers STICKERSET_INVALID),
       # so each probe has a name of its own and the lifecycle set is created only once.
-      ExGram.delete_sticker_set(nested_set(label), b)
+      step("cleanup nested #{label}", ExGram.delete_sticker_set(nested_set(label), b))
     end
   end
 
@@ -120,6 +130,17 @@ defmodule StickerBot do
   # The driver passes the owner and the bot username it read from the credentials.
   defp owner, do: "LAB_OWNER_ID" |> System.fetch_env!() |> String.to_integer()
   defp bot_username, do: System.fetch_env!("LAB_BOT_USERNAME")
+
+  # shortcut: an id is only known when a driver started the bot (harness.py exports LAB_OWNER_ID),
+  # so a bot started by hand stays open; fail closed here if the lab ever runs unattended.
+  defp owner?(%{from: %{id: id}}) when is_integer(id) do
+    case System.get_env("LAB_OWNER_ID") do
+      nil -> true
+      owner -> String.to_integer(owner) == id
+    end
+  end
+
+  defp owner?(_msg), do: false
   defp set_name, do: "lab_sticker_by_" <> bot_username()
 
   defp upload(path, b) do
@@ -133,7 +154,9 @@ defmodule StickerBot do
     s
   end
 
-  defp gone({:error, %{message: m}}), do: {:ok, "gone: " <> m}
+  # Only the specific missing-set answer proves the set is gone; any other error is a failure.
+  defp gone({:error, %{message: "Bad Request: STICKERSET_INVALID" <> _}} = e), do: {:ok, "gone: #{inspect(e)}"}
+  defp gone({:error, %{message: "Bad Request: STICKERSET_NOT_FOUND" <> _}} = e), do: {:ok, "gone: #{inspect(e)}"}
   defp gone(other), do: {:error, "still there: #{inspect(other)}"}
 
   defp step(label, result),

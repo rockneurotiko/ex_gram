@@ -18,66 +18,73 @@ def inline(query, click=None):
     return s.tg(*a)
 
 
-r = inline("articles")
-rows = r["data"]["results"] if r["ok"] else []
-s.check("articles: two article results reach the user", [x["type"] for x in rows] == ["article", "article"], r)
-s.check("articles: titles and descriptions", [x["title"] for x in rows] == ["First", "Second"]
-        and rows[0]["description"] == "desc a1", rows)
-s.check("bot received the inline_query update", any(u["inline_query"]["query"] == "articles" for u in s.updates("inline_query")))
-ans = s.requests("answerInlineQuery")
-s.check("answerInlineQuery ok with cache_time and is_personal",
-        ans and ans[0]["ok"] and ans[0]["args"].get("cache_time") == 0 and ans[0]["args"].get("is_personal") is True, ans[:1])
+try:
+    r = inline("articles")
+    rows = r["data"]["results"] if r["ok"] else []
+    s.check("articles: two article results reach the user", [x["type"] for x in rows] == ["article", "article"], r)
+    s.check("articles: titles and descriptions", [x["title"] for x in rows] == ["First", "Second"]
+            and rows[0]["description"] == "desc a1", rows)
+    s.check("bot received the inline_query update", any(u["inline_query"]["query"] == "articles" for u in s.updates("inline_query")))
+    ans = s.requests("answerInlineQuery")
+    s.check("answerInlineQuery ok with cache_time and is_personal",
+            ans and ans[0]["ok"] and ans[0]["args"].get("cache_time") == 0 and ans[0]["args"].get("is_personal") is True, ans[:1])
 
-r = inline("articles", click=0)
-sent = r["data"].get("sent") if r["ok"] else None
-s.check("click sends the article text into the chat", sent and sent["text"] == "text one", r)
-chosen = s.until(lambda: s.updates("chosen_inline_result"))
-if chosen:
-    c = chosen[-1]["chosen_inline_result"]
-    s.check("chosen_inline_result update has result id and query", c["result_id"] == "a1" and c["query"] == "articles", c)
-else:
-    s.skip("chosen_inline_result update", "never delivered: set Inline feedback to 100% for the bot in BotFather (/setinlinefeedback)")
+    r = inline("articles", click=0)
+    sent = r["data"].get("sent") if r["ok"] else None
+    s.check("click sends the article text into the chat", sent and sent["text"] == "text one", r)
+    chosen = s.until(lambda: s.updates("chosen_inline_result"))
+    if chosen:
+        c = chosen[-1]["chosen_inline_result"]
+        s.check("chosen_inline_result update has result id and query", c["result_id"] == "a1" and c["query"] == "articles", c)
+    else:
+        s.skip("chosen_inline_result update", "never delivered: set Inline feedback to 100% for the bot in BotFather (/setinlinefeedback)")
 
-r = inline("html", click=0)
-sent = r["data"].get("sent") if r["ok"] else None
-s.check("html content: text delivered, formatted by parse_mode", sent and sent["text"] == "bold and it", r)
+    r = inline("html", click=0)
+    sent = r["data"].get("sent") if r["ok"] else None
+    s.check("html content: text delivered, formatted by parse_mode", sent and sent["text"] == "bold and it", r)
 
-r = inline("photos")
-rows = r["data"]["results"] if r["ok"] else []
-s.check("photos: one photo result", [x["type"] for x in rows] == ["photo"], r)
-r = inline("photos", click=0)
-sent = r["data"].get("sent") if r["ok"] else None
-s.check("click on photo result sends a photo with caption", sent and sent["media"] == "MessageMediaPhoto"
-        and sent["text"] == "photo caption", r)
+    r = inline("photos")
+    rows = r["data"]["results"] if r["ok"] else []
+    s.check("photos: one photo result", [x["type"] for x in rows] == ["photo"], r)
+    r = inline("photos", click=0)
+    sent = r["data"].get("sent") if r["ok"] else None
+    s.check("click on photo result sends a photo with caption", sent and sent["media"] == "MessageMediaPhoto"
+            and sent["text"] == "photo caption", r)
 
-r = inline("mixed")
-rows = r["data"]["results"] if r["ok"] else []
-s.check("mixed: article and photo in one answer", [x["type"] for x in rows] == ["article", "photo"], r)
+    r = inline("mixed")
+    rows = r["data"]["results"] if r["ok"] else []
+    s.check("mixed: article and photo in one answer", [x["type"] for x in rows] == ["article", "photo"], r)
 
-r = inline("buttons", click=0)
-sent = r["data"].get("sent") if r["ok"] else None
-s.check("result with reply_markup keeps its button", sent and sent["buttons"] == [["Press"]], r)
-if sent:
-    msgs = s.latest(chat, 3)
-    mid = next((m["id"] for m in msgs if m["buttons"]), None)
-    c = s.tg("click", "--chat", chat, "--msg", str(mid), "--text", "Press") if mid else {"ok": False}
-    s.check("callback from an inline-sent message: bot answers with inline_message_id",
-            c["ok"] and c["data"]["answer_text"] == "inline press", c)
-    ed = s.requests("editMessageText")
-    s.check("edit(:inline) on that callback is accepted by Telegram", ed and ed[-1]["ok"], ed[-1:] )
+    r = inline("buttons", click=0)
+    sent = r["data"].get("sent") if r["ok"] else None
+    s.check("result with reply_markup keeps its button", sent and sent["buttons"] == [["Press"]], r)
+    if sent:
+        msgs = s.latest(chat, 3)
+        mid = next((m["id"] for m in msgs if m["buttons"]), None)
+        c = s.tg("click", "--chat", chat, "--msg", str(mid), "--text", "Press") if mid else {"ok": False}
+        s.check("callback from an inline-sent message: bot answers with inline_message_id",
+                c["ok"] and c["data"]["answer_text"] == "inline press", c)
+        # The click returns once the message on Telegram changed, which can be a moment before
+        # the bot's editMessageText request reaches the evidence file, so the request is awaited.
+        ed = s.until(lambda: s.requests("editMessageText"))
+        s.check("edit(:inline) on that callback is accepted by Telegram", ed and ed[-1]["ok"], ed[-1:])
 
-r = inline("empty")
-s.check("empty results: no results, answer with a button is accepted",
-        r["ok"] and r["data"]["results"] == [] and s.requests("answerInlineQuery")[-1]["ok"], r)
-last = s.requests("answerInlineQuery")[-1]
-s.check("answer button is sent as a JSON object", isinstance(last["args"].get("button"), dict)
-        and last["args"]["button"].get("start_parameter") == "from_inline", last["args"])
+    r = inline("empty")
+    answered = s.requests("answerInlineQuery")
+    s.check("empty results: no results, answer with a button is accepted",
+            r["ok"] and r["data"]["results"] == [] and answered and answered[-1]["ok"], r)
+    last = (answered or [{}])[-1]
+    args = last.get("args") or {}
+    s.check("answer button is sent as a JSON object", isinstance(args.get("button"), dict)
+            and args["button"].get("start_parameter") == "from_inline", args)
 
-r = inline("paged")
-s.check("paged: next_offset accepted", r["ok"] and s.requests("answerInlineQuery")[-1]["ok"]
-        and s.requests("answerInlineQuery")[-1]["args"].get("next_offset") == "2", r)
+    r = inline("paged")
+    answered = s.requests("answerInlineQuery") or [{}]
+    s.check("paged: next_offset accepted", r["ok"] and answered[-1].get("ok")
+            and (answered[-1].get("args") or {}).get("next_offset") == "2", r)
 
-r = inline("dsl", click=0)
-sent = r["data"].get("sent") if r["ok"] else None
-s.check("DSL answer_inline_query(cnt, results, opts) answers", sent and sent["text"] == "dsl text", r)
-s.finish()
+    r = inline("dsl", click=0)
+    sent = r["data"].get("sent") if r["ok"] else None
+    s.check("DSL answer_inline_query(cnt, results, opts) answers", sent and sent["text"] == "dsl text", r)
+finally:
+    s.finish()

@@ -12,12 +12,34 @@ defmodule ChannelBot do
   command("cforward")
   command("cclean")
 
-  def handle({:command, :cpost, msg}, cnt) do
+  # Commands come from the private chat and carry the channel id as their argument:
+  # a channel has no one to type commands into. Only the owner drives them: the bot polls
+  # as itself, so anyone can message it and these run with its administrator rights.
+  def handle({:command, command, msg}, cnt) do
+    if owner?(msg), do: run(command, msg, cnt), else: answer(cnt, "refused")
+  end
+
+  def handle({:update, %{channel_post: %{} = p}}, cnt) do
+    Lab.note(
+      "channel_post id=#{p.message_id} chat_type=#{p.chat.type} text=#{inspect(p.text)} from=#{inspect(p.from)} sender_chat=#{p.sender_chat && p.sender_chat.id}"
+    )
+
+    cnt
+  end
+
+  def handle({:update, %{edited_channel_post: %{} = p}}, cnt) do
+    Lab.note("edited_channel_post id=#{p.message_id} text=#{inspect(p.text)}")
+    cnt
+  end
+
+  def handle(_, cnt), do: cnt
+
+  defp run(:cpost, msg, cnt) do
     r = ExGram.send_message(chan(msg), "channel post one", bot: bot_name(cnt))
     report(cnt, "cpost", r)
   end
 
-  def handle({:command, :cphoto, msg}, cnt) do
+  defp run(:cphoto, msg, cnt) do
     r =
       ExGram.send_photo(chan(msg), {:file_content, png(), "pixel.png"},
         caption: "channel photo",
@@ -27,7 +49,7 @@ defmodule ChannelBot do
     report(cnt, "cphoto", r)
   end
 
-  def handle({:command, :cedit, msg}, cnt) do
+  defp run(:cedit, msg, cnt) do
     {:ok, m} = ExGram.send_message(chan(msg), "before edit", bot: bot_name(cnt))
     Process.sleep(1200)
 
@@ -41,7 +63,7 @@ defmodule ChannelBot do
     report(cnt, "cedit", r)
   end
 
-  def handle({:command, :cdel, msg}, cnt) do
+  defp run(:cdel, msg, cnt) do
     {:ok, m} = ExGram.send_message(chan(msg), "channel to delete", bot: bot_name(cnt))
     Process.sleep(1200)
     r = ExGram.delete_message(chan(msg), m.message_id, bot: bot_name(cnt))
@@ -49,7 +71,7 @@ defmodule ChannelBot do
     answer(cnt, "cdel #{inspect(r)}")
   end
 
-  def handle({:command, :cinfo, msg}, cnt) do
+  defp run(:cinfo, msg, cnt) do
     ch = chan(msg)
     chat = ExGram.get_chat(ch, bot: bot_name(cnt))
     count = ExGram.get_chat_member_count(ch, bot: bot_name(cnt))
@@ -63,7 +85,7 @@ defmodule ChannelBot do
   end
 
   # private -> channel (forward and copy of the user's message), then channel -> private
-  def handle({:command, :cforward, msg}, cnt) do
+  defp run(:cforward, msg, cnt) do
     ch = chan(msg)
     me = msg.chat.id
     b = [bot: bot_name(cnt)]
@@ -81,28 +103,13 @@ defmodule ChannelBot do
     )
   end
 
-  def handle({:command, :cclean, msg}, cnt) do
+  defp run(:cclean, msg, cnt) do
     [ch, ids] = String.split(msg.text, " ", parts: 2)
     ids = ids |> String.split(",", trim: true) |> Enum.map(&String.to_integer/1)
     r = ExGram.delete_messages(String.to_integer(ch), ids, bot: bot_name(cnt))
     Lab.note("cclean #{inspect(r)}")
     answer(cnt, "cclean #{inspect(r)}")
   end
-
-  def handle({:update, %{channel_post: p}}, cnt) do
-    Lab.note(
-      "channel_post id=#{p.message_id} chat_type=#{p.chat.type} text=#{inspect(p.text)} from=#{inspect(p.from)} sender_chat=#{p.sender_chat && p.sender_chat.id}"
-    )
-
-    cnt
-  end
-
-  def handle({:update, %{edited_channel_post: p}}, cnt) do
-    Lab.note("edited_channel_post id=#{p.message_id} text=#{inspect(p.text)}")
-    cnt
-  end
-
-  def handle(_, cnt), do: cnt
 
   defp mid({:ok, %{message_id: i}}), do: to_string(i)
   defp mid(e), do: "ERR" <> inspect(e)
@@ -117,6 +124,17 @@ defmodule ChannelBot do
   defp report(cnt, label, e), do: answer(cnt, "#{label} ERR #{inspect(e)}")
 
   defp bot_name(cnt), do: cnt.name
+
+  # shortcut: the owner id is only known when a driver started the bot (harness.py exports
+  # LAB_OWNER_ID), so a bot started by hand stays open; fail closed if the lab runs unattended.
+  defp owner?(%{from: %{id: id}}) when is_integer(id) do
+    case System.get_env("LAB_OWNER_ID") do
+      nil -> true
+      owner -> String.to_integer(owner) == id
+    end
+  end
+
+  defp owner?(_msg), do: false
 
   defp png do
     Base.decode64!("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")

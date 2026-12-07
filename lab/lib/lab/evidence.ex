@@ -20,7 +20,12 @@ defmodule Lab.Evidence do
   end
 
   def open do
-    run_id = Calendar.strftime(DateTime.utc_now(), "%Y%m%dT%H%M%S") <> "-" <> System.get_env("LAB_TARGET", "default")
+    # A suffix, not the clock alone: two commands started in the same second and target must
+    # not share one directory, or their evidence interleaves.
+    run_id =
+      Calendar.strftime(DateTime.utc_now(), "%Y%m%dT%H%M%S") <>
+        "-" <> System.get_env("LAB_TARGET", "default") <>
+        "-" <> Base.encode16(:crypto.strong_rand_bytes(2), case: :lower)
     dir = Path.join(System.get_env("LAB_RUNS", "runs"), run_id) |> Path.expand()
     File.mkdir_p!(dir)
     :persistent_term.put(@key, %{dir: dir, id: run_id})
@@ -68,7 +73,11 @@ defmodule Lab.Evidence do
   def log(event) do
     if dir = run_dir() do
       line =
-        event |> Map.put(:ts, DateTime.to_iso8601(DateTime.utc_now())) |> plain() |> Jason.encode!() |> Env.redact()
+        event
+        |> Map.put(:ts, DateTime.to_iso8601(DateTime.utc_now()))
+        |> plain()
+        |> Env.redact_term()
+        |> Jason.encode!()
 
       File.write!(Path.join(dir, "events.jsonl"), line <> "\n", [:append])
     end

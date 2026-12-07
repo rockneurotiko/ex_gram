@@ -14,6 +14,10 @@ case "$LIB" in
     if [ ! -e "$LIBPATH/mix.exs" ]; then
       mkdir -p "$LAB_DIR/.state"
       git -C "$ROOT" worktree add --detach "$LIBPATH" master >&2
+    elif [ "$(git -C "$LIBPATH" rev-parse HEAD)" != "$(git -C "$ROOT" rev-parse master)" ]; then
+      # A reused checkout would silently compare against an old baseline.
+      echo "lab: $LIBPATH is not today's master; run: git -C $ROOT worktree remove --force $LIBPATH" >&2
+      exit 1
     fi ;;
   *)
     LIBPATH="$(cd "$LIB" && pwd)"

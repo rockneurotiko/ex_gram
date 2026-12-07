@@ -28,15 +28,19 @@ def notes():
 def ask(text, timeout=12, **kw):
     """Send as the owner, return the first incoming message that follows."""
     mid = s.send(G, text, **kw)
-    msgs = s.wait(G, mid, timeout=timeout) if mid else []
+    if not mid:
+        return None, None  # a failed send must not let an older reply satisfy the check
+    msgs = s.wait(G, mid, timeout=timeout)
     return mid, (msgs[0] if msgs else None)
 
 
 def find(text, prefix, wait=8):
     """Send, then look in the recent history for the bot's message starting with prefix."""
     mid = s.send(G, text)
+    if not mid:
+        return None
     time.sleep(wait)
-    return next((x for x in s.latest(G, 8) if x["id"] > (mid or 0) and (x["text"] or "").startswith(prefix)), None)
+    return next((x for x in s.latest(G, 8) if x["id"] > mid and (x["text"] or "").startswith(prefix)), None)
 
 
 def role(r):

@@ -44,7 +44,7 @@ Models: `{"_model": "InlineKeyboardMarkup", "inline_keyboard": [[{"_model": "Inl
 
 **Run a bot and drive it as the user**
 
-    lab/bin/lab bot examples/button_bot.ex ButtonBot --for 90 &       # polls as the test bot; one poller only
+    lab/bin/lab bot lab/examples/button_bot.ex ButtonBot --for 90 &   # polls as the test bot; one poller only
     out=$(lab/tglab/tglab send --to @TESTBOT --text /start)           # id of the sent message in data.sent.id
     lab/tglab/tglab wait --chat @TESTBOT --after <sent id> --timeout 20
     lab/tglab/tglab list --chat @TESTBOT --limit 5                    # user-side ids of the bot's messages
@@ -58,7 +58,7 @@ Models: `{"_model": "InlineKeyboardMarkup", "inline_keyboard": [[{"_model": "Inl
     lab/tglab/tglab send --to -100GROUPID --text "/ping"               # as the owner, in a group or channel
     lab/tglab/tglab inline --bot @TESTBOT --query articles --chat @TESTBOT --click 0
     lab/tglab/tglab send --to @TESTBOT --sticker-set AnimatedEmojies:0
-    lab/bin/lab bot examples/group_bot.ex GroupBot --for 120 --allowed message,my_chat_member,chat_member
+    lab/bin/lab bot lab/examples/group_bot.ex GroupBot --for 120 --allowed message,my_chat_member,chat_member
 
 Write the bot as a module in a file (see `lab/examples/`), outside the library tree. The secretary path (`lab/bin/lab say` then `wait`) is optional: use it only when a script must act without tglab.
 

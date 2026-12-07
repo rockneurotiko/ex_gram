@@ -19,6 +19,12 @@ os.environ["TGLAB_RUNS"] = TMP + "/runs"
 os.environ["TGLAB_RUN"] = "selfcheck"
 for k in ("TEST_SESSION", "TEST_API_ID", "TEST_API_HASH"):
     os.environ.pop(k, None)
+# tglab loads the env file when imported, so it must not be the root .env: importing it below
+# would otherwise put the session and the api credentials back. An inherited state directory
+# would also win over the temporary one.
+os.environ["LAB_ENV_FILE"] = TMP + "/no-such-file.env"
+for k in ("LAB_STATE_DIR", "LAB_ROOT"):
+    os.environ.pop(k, None)
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import tglab  # noqa: E402
