@@ -434,7 +434,8 @@ async def cmd_login_finish(lab, a):
             me = await client.sign_in(phone=st["phone"], code=a.code, phone_code_hash=st["hash"])
         except errors.PhoneNumberUnoccupiedError:
             raise NotAuthorized(
-                f"no Telegram account for {st['phone']}; the lab logs in to an existing one, it does not sign up"
+                "no Telegram account for the number in login.json; "
+                "the lab logs in to an existing one, it does not sign up"
             ) from None
         except errors.SessionPasswordNeededError:
             pw = sys.stdin.readline().rstrip("\n") if a.password_stdin else None
@@ -485,29 +486,23 @@ async def cmd_send(lab, a):
 
 async def wait_new(client, chat, after, timeout, count, from_id, poll):
     deadline = time.monotonic() + timeout
-    found, seen = [], set()
-    while time.monotonic() < deadline and len(found) < count:
-        # Page backwards from the newest: one request returns at most 100 messages, and a
-        # fixed page would hand back the same newest ones on every poll. max_id starts at 0,
-        # Telethon's "no upper bound", because it compares it as a number.
-        newest = 0
-        while len(found) < count:
-            msgs = await client.get_messages(chat, limit=min(100, count - len(found)),
-                                             min_id=after, max_id=newest)
-            if not msgs:
-                break
-            for m in sorted(msgs, key=lambda x: x.id):
-                if m.id in seen or m.out or (from_id and m.sender_id != from_id):
-                    continue
-                seen.add(m.id)
-                found.append(m)
-                if len(found) >= count:
-                    break
-            newest = min(m.id for m in msgs)
-        if len(found) < count:
+    found, cursor = [], after
+    # Ascending from a cursor, so the earliest replies are the ones kept and a page moves past
+    # the messages it rejects. Paging backwards would return the newest reply for the default
+    # count of one, and would scan one message per request.
+    while len(found) < count and time.monotonic() < deadline:
+        msgs = await client.get_messages(chat, limit=100, min_id=cursor, reverse=True)
+        if not msgs:
             await asyncio.sleep(poll)
-    # Pages are walked newest first, so the result is put back in arrival order.
-    return sorted(found, key=lambda m: m.id)
+            continue
+        cursor = max(m.id for m in msgs)
+        for m in msgs:
+            if m.out or (from_id and m.sender_id != from_id):
+                continue
+            found.append(m)
+            if len(found) >= count:
+                break
+    return found
 
 
 async def cmd_wait(lab, a):

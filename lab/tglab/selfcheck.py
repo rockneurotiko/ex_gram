@@ -116,6 +116,45 @@ async def check_send_pacing(home):
     assert len(paces) == 1 and 0 < paces[0]["sleep_s"] <= 0.5, paces
 
 
+class FakeHistory:
+    """Replays a fixed message list through get_messages, honouring min_id, limit and reverse."""
+
+    def __init__(self, msgs):
+        self.msgs = msgs
+        self.calls = 0
+
+    async def get_messages(self, chat, limit=100, min_id=0, reverse=False):
+        self.calls += 1
+        newer = [m for m in self.msgs if m.id > min_id]
+        return newer[:limit] if reverse else newer[-limit:]
+
+
+def msg(mid, sender=1, out=False):
+    return pytypes.SimpleNamespace(id=mid, sender_id=sender, out=out)
+
+
+async def check_wait_new(home):
+    # Two replies after the question, in ascending order: waiting for one returns the first.
+    client = FakeHistory([msg(100), msg(101), msg(102)])
+    got = await tglab.wait_new(client, "chat", 100, timeout=1, count=1, from_id=None, poll=0.01)
+    assert [m.id for m in got] == [101], [m.id for m in got]
+
+    # The owner's own messages do not count, and a sender filter keeps only that sender.
+    sent = [msg(200)] + [msg(i, out=True) for i in range(201, 260)] + [msg(260, sender=2)]
+    client = FakeHistory(sent)
+    got = await tglab.wait_new(client, "chat", 200, timeout=1, count=1, from_id=2, poll=0.01)
+    assert [m.id for m in got] == [260], [m.id for m in got]
+
+    # A history of rejected messages must not hold the wait past its deadline, and it is
+    # scanned a page at a time rather than a message at a time.
+    started = time.monotonic()
+    client = FakeHistory([msg(i, out=True) for i in range(300, 800)])
+    got = await tglab.wait_new(client, "chat", 300, timeout=0.2, count=1, from_id=None, poll=0.01)
+    assert got == [], got
+    assert time.monotonic() - started < 1.0
+    assert client.calls <= 100, client.calls
+
+
 def check_redaction_and_serialization(home):
     os.environ["TGLAB_RUN"] = "selfcheck-redact"
     run = tglab.Run("selfcheck")
@@ -152,6 +191,7 @@ async def main():
         ("flood retry then success", lambda: check_flood_retry_then_success(home)),
         ("flood over threshold raises", lambda: check_flood_gives_up_over_threshold(home)),
         ("send pacing", lambda: check_send_pacing(home)),
+        ("wait_new paging", lambda: check_wait_new(home)),
     ]
     results = {}
     for name, fn in checks:

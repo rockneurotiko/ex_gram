@@ -43,7 +43,7 @@ def env_id(name):
     path = ROOT / (os.environ.get("LAB_ENV_FILE") or ".env")
     for line in path.read_text().splitlines():
         if line.startswith(name + "="):
-            return int(line.split("=", 1)[1].strip())
+            return int(line.split("=", 1)[1].strip().strip('"').strip("'"))
     raise SystemExit(json.dumps({"ok": False, "error": f"{name} missing from {path}"}))
 
 

@@ -18,6 +18,13 @@ def inline(query, click=None):
     return s.tg(*a)
 
 
+def answer(pred):
+    """The newest answerInlineQuery whose args match, awaited: the results can reach the CLI
+    before the bot's request reaches the evidence file, and older answers stay in it."""
+    return s.until(lambda: next((r for r in reversed(s.requests("answerInlineQuery"))
+                                 if pred(r.get("args") or {})), None))
+
+
 try:
     r = inline("articles")
     rows = r["data"]["results"] if r["ok"] else []
@@ -25,9 +32,9 @@ try:
     s.check("articles: titles and descriptions", [x["title"] for x in rows] == ["First", "Second"]
             and rows[0]["description"] == "desc a1", rows)
     s.check("bot received the inline_query update", any(u["inline_query"]["query"] == "articles" for u in s.updates("inline_query")))
-    ans = s.requests("answerInlineQuery")
+    ans = answer(lambda a: "cache_time" in a)
     s.check("answerInlineQuery ok with cache_time and is_personal",
-            ans and ans[0]["ok"] and ans[0]["args"].get("cache_time") == 0 and ans[0]["args"].get("is_personal") is True, ans[:1])
+            ans and ans["ok"] and ans["args"].get("cache_time") == 0 and ans["args"].get("is_personal") is True, ans)
 
     r = inline("articles", click=0)
     sent = r["data"].get("sent") if r["ok"] else None
@@ -70,18 +77,17 @@ try:
         s.check("edit(:inline) on that callback is accepted by Telegram", ed and ed[-1]["ok"], ed[-1:])
 
     r = inline("empty")
-    answered = s.requests("answerInlineQuery")
+    last = answer(lambda a: isinstance(a.get("button"), dict))
     s.check("empty results: no results, answer with a button is accepted",
-            r["ok"] and r["data"]["results"] == [] and answered and answered[-1]["ok"], r)
-    last = (answered or [{}])[-1]
-    args = last.get("args") or {}
+            r["ok"] and r["data"]["results"] == [] and last and last["ok"], r)
+    args = last["args"] if last else {}
     s.check("answer button is sent as a JSON object", isinstance(args.get("button"), dict)
             and args["button"].get("start_parameter") == "from_inline", args)
 
     r = inline("paged")
-    answered = s.requests("answerInlineQuery") or [{}]
-    s.check("paged: next_offset accepted", r["ok"] and answered[-1].get("ok")
-            and (answered[-1].get("args") or {}).get("next_offset") == "2", r)
+    last = answer(lambda a: "next_offset" in a)
+    s.check("paged: next_offset accepted", r["ok"] and last and last["ok"]
+            and last["args"].get("next_offset") == "2", r)
 
     r = inline("dsl", click=0)
     sent = r["data"].get("sent") if r["ok"] else None

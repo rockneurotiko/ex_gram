@@ -66,7 +66,9 @@ defmodule Lab.Env do
   Redacting the encoded text instead can land a replacement inside a number, turning the
   line into invalid JSON (`"offset":[REDACTED]`) that the evidence reader then rejects.
   """
-  def redact_term(term) when is_map(term), do: Map.new(term, fn {k, v} -> {k, redact_term(v)} end)
+  def redact_term(term) when is_map(term),
+    do: Map.new(term, fn {k, v} -> {redact_term(k), redact_term(v)} end)
+
   def redact_term(term) when is_list(term), do: Enum.map(term, &redact_term/1)
   def redact_term(term) when is_binary(term), do: redact(term)
   def redact_term(term), do: term

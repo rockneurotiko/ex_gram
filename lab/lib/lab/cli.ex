@@ -20,7 +20,18 @@ defmodule Lab.CLI do
       end
 
     {result, code} = normalize(result, code)
-    if Evidence.run_dir(), do: Lab.finish()
+
+    # The command has already run, so a failure to write the evidence is reported beside its
+    # result instead of replacing the one JSON object with a stack trace.
+    evidence_error =
+      if Evidence.run_dir() do
+        try do
+          Lab.finish()
+          nil
+        rescue
+          e -> Exception.format_banner(:error, e)
+        end
+      end
 
     out =
       case result do
@@ -29,6 +40,7 @@ defmodule Lab.CLI do
       end
 
     out = Map.merge(out, %{evidence: Evidence.run_dir(), lib: Evidence.lib()})
+    out = if evidence_error, do: Map.put(out, :evidence_error, evidence_error), else: out
     IO.puts(out |> Evidence.plain() |> Env.redact_term() |> Jason.encode!())
     System.halt(code)
   end

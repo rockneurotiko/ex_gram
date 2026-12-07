@@ -107,14 +107,13 @@ defmodule Lab do
         {:ok, ups} ->
           case Enum.find(ups, &reply_from_test?/1) do
             nil ->
-              ack(:secretary, ups)
-              do_wait(deadline)
+              with :ok <- ack(:secretary, ups), do: do_wait(deadline)
 
             update ->
               # Confirm only up to the reply that is returned: a second reply in the same
-              # batch must survive for the next wait.
-              ack(:secretary, ups, update.update_id)
-              {:ok, update.business_message}
+              # batch must survive for the next wait. An unconfirmed reply would be handed
+              # back by the next wait, so a failed ack is returned instead.
+              with :ok <- ack(:secretary, ups, update.update_id), do: {:ok, update.business_message}
           end
 
         {:error, _} = e ->
@@ -138,14 +137,13 @@ defmodule Lab do
     # restricting the test bot here would silently stop its callback queries.
     allowed = if who == :secretary, do: @updates ++ ["message"], else: []
     # offset: -1 forgets the updates it does not return, and a pending business_connection can
-    # hold the only copy of the connection id, so it is cached first.
-    if who == :secretary, do: remember_pending_connection()
+    # hold the only copy of the connection id, so it is cached first. A failed caching step
+    # stops here: the negative offset would confirm that update away without a copy.
 
-    with {:ok, ups} <- ExGram.get_updates([offset: -1, timeout: 0, allowed_updates: allowed] ++ as(who)) do
-      case ack(who, ups) do
-        :ok -> {:ok, :ok}
-        {:error, _} = e -> e
-      end
+    with :ok <- remember(who),
+         {:ok, ups} <- ExGram.get_updates([offset: -1, timeout: 0, allowed_updates: allowed] ++ as(who)),
+         :ok <- ack(who, ups) do
+      {:ok, :ok}
     end
   end
 
@@ -171,12 +169,18 @@ defmodule Lab do
     end
   end
 
-  defp remember_pending_connection do
-    with {:ok, ups} <- ExGram.get_updates([timeout: 0, allowed_updates: @updates] ++ as(:secretary)),
-         do: remember_connection(ups)
+  defp remember(:secretary) do
+    case ExGram.get_updates([timeout: 0, allowed_updates: @updates] ++ as(:secretary)) do
+      {:ok, ups} ->
+        remember_connection(ups)
+        :ok
 
-    :ok
+      {:error, _} = e ->
+        e
+    end
   end
+
+  defp remember(_), do: :ok
 
   @doc "The test bot's user id (from its token prefix)."
   def test_id, do: Env.token(:test) |> String.split(":") |> hd() |> String.to_integer()
