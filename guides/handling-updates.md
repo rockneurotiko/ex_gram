@@ -81,6 +81,14 @@ Check the [commands guide](./commands.md) if you want to know more.
 
 Matches regular text messages (respects [privacy mode](https://core.telegram.org/bots#privacy-mode)).
 
+> #### Captions are text {: .info}
+>
+> The caption of a photo, document or any other media is treated like message text, so
+> commands, regexes and `{:text, caption, message}` match it. A captioned photo therefore
+> reaches the `{:text, ...}` clause, not `{:message, message}`. In that case `message.photo`
+> (or `message.document`, ...) is still set, so check it inside the text clause: a
+> `{:message, message}` clause never sees a captioned message. Media without a caption arrives as `{:message, message}`.
+
 ```elixir
 def handle({:text, text, message}, context) do
   cond do
