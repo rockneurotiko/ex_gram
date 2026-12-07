@@ -95,11 +95,15 @@ defmodule ExGram.Macros.Executer do
     Path.join(if_result)
   end
 
+  @input_media_file_fields [:media, :thumbnail, :cover]
+  @input_sticker_file_fields [:sticker]
+
   defp body_with_files(body, file_parts) do
     {input_media_params, direct_params} =
       Enum.split_with(file_parts, fn
         {:input_media, _name} -> true
         {:input_rich_message, _name} -> true
+        {:input_sticker, _name} -> true
         _ -> false
       end)
 
@@ -139,6 +143,9 @@ defmodule ExGram.Macros.Executer do
   defp extract_param_files(:input_media, value, name), do: extract_media_files(value, name)
   defp extract_param_files(:input_rich_message, value, name), do: extract_rich_message_files(value, name)
 
+  defp extract_param_files(:input_sticker, value, name),
+    do: extract_media_files(value, name, @input_sticker_file_fields)
+
   # Media can sit at any depth of a rich message: in the media list, in media blocks and in
   # blocks nested into collages, slideshows, details, quotations and list items.
   defp extract_rich_message_files(value, param_name) do
@@ -168,29 +175,31 @@ defmodule ExGram.Macros.Executer do
 
   defp walk_rich_message(other, _param_name, acc), do: {other, acc}
 
-  @input_media_file_fields [:media, :thumbnail, :cover]
+  defp extract_media_files(media_list, param_name, fields \\ @input_media_file_fields)
 
-  defp extract_media_files(media_list, param_name) when is_list(media_list) do
+  defp extract_media_files(media_list, param_name, fields) when is_list(media_list) do
     {updated_items, all_files} =
       media_list
       |> Enum.with_index()
       |> Enum.map_reduce([], fn {item, index}, acc_files ->
-        {updated_item, files} = extract_files_from_media_item(item, param_name, index)
+        {updated_item, files} = extract_files_from_media_item(item, param_name, index, fields)
         {updated_item, acc_files ++ files}
       end)
 
     {updated_items, all_files}
   end
 
-  defp extract_media_files(media_item, param_name) when is_map(media_item) do
-    {updated_item, files} = extract_files_from_media_item(media_item, param_name, 0)
+  defp extract_media_files(media_item, param_name, fields) when is_map(media_item) do
+    {updated_item, files} = extract_files_from_media_item(media_item, param_name, 0, fields)
     {updated_item, files}
   end
 
-  defp extract_media_files(other, _param_name), do: {other, []}
+  defp extract_media_files(other, _param_name, _fields), do: {other, []}
 
-  defp extract_files_from_media_item(item, param_name, index) when is_map(item) do
-    Enum.reduce(@input_media_file_fields, {item, []}, fn field, {item, files} ->
+  defp extract_files_from_media_item(item, param_name, index, fields \\ @input_media_file_fields)
+
+  defp extract_files_from_media_item(item, param_name, index, fields) when is_map(item) do
+    Enum.reduce(fields, {item, []}, fn field, {item, files} ->
       attach_name = "#{param_name}_#{index}_#{field}"
 
       case Map.get(item, field) do
@@ -210,7 +219,7 @@ defmodule ExGram.Macros.Executer do
     end)
   end
 
-  defp extract_files_from_media_item(item, _param_name, _index), do: {item, []}
+  defp extract_files_from_media_item(item, _param_name, _index, _fields), do: {item, []}
 
   defp to_size_string(true), do: "true"
   defp to_size_string(false), do: "false"

@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Upload the files of `InputSticker` parameters: `createNewStickerSet`, `addStickerToSet` and `replaceStickerInSet`
+  now accept `{:file, path}` and `{:file_content, content, filename}` in the `sticker` field, as the model documents, instead of failing to encode the tuple.
+
 - Every generated method spec labels the trailing keyword argument `opts`, in the safe variant as well
   as the bang variant. Before, the safe variant called it `options` and the bang variant `ops`, so
   `send_poll/4` documented both its answer options and the keyword list as `options`. A mandatory
