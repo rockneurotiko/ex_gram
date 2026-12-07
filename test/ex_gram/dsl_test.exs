@@ -96,4 +96,32 @@ defmodule ExGram.DslTest do
       assert Exception.message(rescued) =~ ":reply"
     end
   end
+
+  # --- extract_response_id/1 and extract_message_id/1 ---
+
+  describe "extract_response_id/1" do
+    test "reads the message id of a channel post" do
+      message = build_message(%{message_id: 7})
+
+      assert extract_response_id(build_update(%{channel_post: message})) == 7
+    end
+
+    test "reads the message id of an edited channel post" do
+      message = build_message(%{message_id: 8})
+
+      assert extract_response_id(build_update(%{edited_channel_post: message})) == 8
+    end
+  end
+
+  describe "extract_message_id/1" do
+    test "reads the message id of a channel post" do
+      message = build_message(%{message_id: 7})
+
+      assert extract_message_id(build_update(%{channel_post: message})) == 7
+    end
+
+    test "returns :error when the update carries no message" do
+      assert extract_message_id(build_update()) == :error
+    end
+  end
 end

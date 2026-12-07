@@ -57,7 +57,14 @@ Configure the adapter in `config/config.exs`, creating the file if your project 
 import Config
 
 config :ex_gram, adapter: ExGram.Adapter.Req
+
+# The classic layout: one file per environment, imported when it runs.
+import_config "#{config_env()}.exs"
 ```
+
+That last line is what makes `config/test.exs`, or any other environment file you add,
+take effect. Create the file of every environment that boots the project (`dev.exs`,
+`test.exs`, `prod.exs`), because `Config` raises on an import it cannot read.
 
 Configure the formatter (Optional):
 

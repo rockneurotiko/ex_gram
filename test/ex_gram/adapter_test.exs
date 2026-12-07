@@ -34,6 +34,13 @@ defmodule ExGram.AdapterTest do
                Adapter.response({:ok, %{status: 400, body: @forbidden}})
     end
 
+    test "an ok false body is the API error whatever the HTTP status" do
+      # The classification reads the envelope, not the status, so a 200 carrying ok: false
+      # must not be mistaken for a success.
+      assert {:error, %Error{code: 403, message: "Forbidden: bot was blocked by the user"}} =
+               Adapter.response({:ok, %{status: 200, body: @forbidden}})
+    end
+
     test "an ok false body without a code or a description is a status mismatch" do
       assert {:error, %Error{code: :response_status_not_match}} =
                Adapter.response({:ok, %{status: 200, body: %{ok: false}}})

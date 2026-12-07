@@ -130,9 +130,11 @@ defmodule ExGram.Updates.PollingTest do
 
     {supervisor, pid} = start_polling_supervised()
 
-    assert_receive {:fetch, _}, @fetch_window
-
+    # The worker can stop as soon as the fetch returns, so it is monitored before waiting
+    # for that fetch: a monitor taken afterwards can arrive as :noproc.
     ref = Process.monitor(pid)
+
+    assert_receive {:fetch, _}, @fetch_window
 
     assert_receive {:DOWN, ^ref, :process, ^pid, {:shutdown, {:authentication_failed, 401}}},
                    @fetch_window

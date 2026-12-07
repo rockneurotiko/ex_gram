@@ -106,12 +106,12 @@ answer(context, "Hello", parse_mode: "Markdown")
 answer_document(context, doc_id_or_file)
 
 # Other media goes through the low-level API and is sent immediately
-ExGram.send_photo(extract_id(context.update), photo_id_or_file)
-ExGram.send_video(extract_id(context.update), video_id_or_file)
-ExGram.send_audio(extract_id(context.update), audio_id_or_file)
-ExGram.send_voice(extract_id(context.update), voice_id_or_file)
-ExGram.send_sticker(extract_id(context.update), sticker_id)
-ExGram.send_animation(extract_id(context.update), animation_id)
+ExGram.send_photo(extract_id(context.update), photo_id_or_file, bot: context.name)
+ExGram.send_video(extract_id(context.update), video_id_or_file, bot: context.name)
+ExGram.send_audio(extract_id(context.update), audio_id_or_file, bot: context.name)
+ExGram.send_voice(extract_id(context.update), voice_id_or_file, bot: context.name)
+ExGram.send_sticker(extract_id(context.update), sticker_id, bot: context.name)
+ExGram.send_animation(extract_id(context.update), animation_id, bot: context.name)
 
 # Callback queries
 answer_callback(context, query)
@@ -387,23 +387,30 @@ Built-in hooks controlled via startup options:
 ```elixir
 def handle({:command, "order", msg}, context) do
   # Store state somewhere (ETS, Agent, Database)
-  set_user_state(extract_id(msg), :awaiting_item)
+  set_user_state(user_id(msg), :awaiting_item)
   answer(context, "What would you like to order?")
 end
 
 def handle({:text, text, msg}, context) do
-  case get_user_state(extract_id(msg)) do
+  case get_user_state(user_id(msg)) do
     :awaiting_item ->
-      set_user_state(extract_id(msg), {:awaiting_quantity, text})
+      set_user_state(user_id(msg), {:awaiting_quantity, text})
       answer(context, "How many?")
     
     {:awaiting_quantity, item} ->
-      clear_user_state(extract_id(msg))
+      clear_user_state(user_id(msg))
       answer(context, "Ordered #{text}x #{item}!")
     
     _ ->
       answer(context, "I don't understand")
   end
+end
+
+# extract_id/1 is the chat, which every member of a group shares, so key per-user
+# state on the sender instead:  {:ok, user} = extract_user(msg)
+defp user_id(msg) do
+  {:ok, user} = extract_user(msg)
+  user.id
 end
 ```
 
@@ -414,11 +421,11 @@ defmodule AdminMiddleware do
   use ExGram.Middleware
   
   def call(context, opts) do
-    user_id = ExGram.Dsl.extract_id(context.update)
+    {:ok, user} = ExGram.Dsl.extract_user(context.update)
     admin_ids = Keyword.get(opts, :admins, [])
     
-    if user_id in admin_ids do
-      add_extra(context, :user_id, user_id)
+    if user.id in admin_ids do
+      add_extra(context, :user_id, user.id)
     else
       context
       |> ExGram.Dsl.answer("⛔ Admin only")

@@ -810,7 +810,10 @@ defmodule ExGram.BotTest do
                          1000
         end)
 
+      # A warning would come from the dispatcher's unexpected-return branch, which the
+      # default handle/2 must not reach.
       assert error_lines(log) == []
+      refute log =~ "[warning]"
     end
   end
 
@@ -1267,7 +1270,7 @@ defmodule ExGram.BotTest do
       @behaviour ExGram.Adapter
 
       @impl ExGram.Adapter
-      def request(_verb, _path, _body, _opts), do: {:ok, %{ok: true, result: true}}
+      def request(_verb, _path, _body, _opts), do: {:ok, %{message_id: 42}}
     end
 
     defmodule AdapterlessBot do
@@ -1344,7 +1347,7 @@ defmodule ExGram.BotTest do
         assert {:error, %ExGram.Error{code: :no_adapter}} =
                  ExGram.send_message(123, "Hello", token: "TOKEN")
 
-        assert {:ok, %ExGram.Model.Message{}} =
+        assert {:ok, %ExGram.Model.Message{message_id: 42}} =
                  ExGram.send_message(123, "Hello", token: "TOKEN", adapter: StubAdapter)
       end)
     end
@@ -1392,6 +1395,15 @@ defmodule ExGram.BotTest do
     test "a bot refuses to start when the adapter it is given cannot serve a call" do
       assert {:error, %ExGram.Error{code: :invalid_adapter}} =
                AdapterlessBot.start_link(method: :noup, adapter: Enum)
+    end
+
+    test "a bot whose own requests would have no adapter refuses to start" do
+      without_loaded([Req, Tesla], fn ->
+        # The framework requests carry no adapter option, so a bot-level one cannot serve them
+        # and the bot is refused now rather than on its first getMe.
+        assert {:error, %ExGram.Error{code: :no_adapter}} =
+                 AdapterlessBot.start_link(method: :noup, adapter: StubAdapter)
+      end)
     end
 
     test "a send naming an unusable adapter returns an error instead of raising" do

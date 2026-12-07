@@ -39,7 +39,9 @@ command("help", description: "Show help message")
 command("settings", description: "Configure your settings")
 ```
 
-With `setup_commands: true`, these are automatically registered with Telegram.
+With `setup_commands: true`, these are automatically registered with Telegram. Only the
+commands that carry a `description:` are registered in the bot's menu: a command without
+one still routes in `handle/2`, but it does not appear in Telegram's command list.
 
 A declared command arrives in `handle/2` with its name as an atom:
 

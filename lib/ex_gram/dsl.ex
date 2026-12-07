@@ -628,8 +628,7 @@ defmodule ExGram.Dsl do
   def extract_response_id(%{callback_query: m}) when not is_nil(m), do: extract_response_id(m)
   def extract_response_id(%{inline_query: m}) when not is_nil(m), do: extract_response_id(m)
   def extract_response_id(%{edited_message: m}) when not is_nil(m), do: extract_response_id(m)
-  def extract_response_id(%{channel_message: m}) when not is_nil(m), do: extract_response_id(m)
-
+  def extract_response_id(%{channel_post: m}) when not is_nil(m), do: extract_response_id(m)
   def extract_response_id(%{edited_channel_post: m}) when not is_nil(m), do: extract_response_id(m)
 
   @doc """
@@ -648,7 +647,7 @@ defmodule ExGram.Dsl do
   def extract_message_id(%{message_id: id}), do: id
   def extract_message_id(%{message: m}) when not is_nil(m), do: extract_message_id(m)
   def extract_message_id(%{edited_message: m}) when not is_nil(m), do: extract_message_id(m)
-  def extract_message_id(%{channel_message: m}) when not is_nil(m), do: extract_message_id(m)
+  def extract_message_id(%{channel_post: m}) when not is_nil(m), do: extract_message_id(m)
   def extract_message_id(%{edited_channel_post: m}) when not is_nil(m), do: extract_message_id(m)
   def extract_message_id(_), do: :error
 

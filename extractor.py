@@ -285,8 +285,11 @@ def parse_args():
 
 def generate(version):
     """The generated region, header included, for a spec version."""
-    definition = get_definition(version)
+    # The commit is resolved first and the definition is fetched by that sha: a tag that moves
+    # between the two requests would otherwise leave a header naming one commit and a body
+    # built from another.
     commit, date = commit_and_date(version)
+    definition = get_definition(commit)
     # A tag or an abbreviated commit is named next to the full commit it resolved to.
     pin = commit if commit.startswith(version) else "{} ({})".format(version, commit)
     header = "# Generated from {}@{} on {}.".format(API_REPO, pin, date)

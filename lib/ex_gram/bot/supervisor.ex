@@ -11,6 +11,12 @@ defmodule ExGram.Bot.Supervisor do
   The supervisor refuses to start when no HTTP adapter can be used, returning
   `{:error, %ExGram.Error{}}` instead of letting the first API call fail.
 
+  The adapter is resolved per request, from the `adapter:` option of the call and then
+  from `config :ex_gram, adapter: ...`, so a bot-level `adapter:` is not carried into the
+  bot's own requests (`getMe`, `getUpdates`, the DSL answers). It is still validated at
+  startup, together with the resolution those framework requests will really use, so a
+  bot that cannot serve them is refused before it starts.
+
   The same happens when no bot token can be found. The token is read from the `token:`
   option of the bot and then from `config :ex_gram, token: ...`; only a non-empty string
   counts as a token, so `nil` and the empty string are absent. A token in the option wins
@@ -30,8 +36,11 @@ defmodule ExGram.Bot.Supervisor do
   end
 
   def start_link(opts, module) do
-    # A supervisor init/1 cannot return an error, so the configuration is checked before starting.
+    # A supervisor init/1 cannot return an error, so the configuration is checked before
+    # starting. Both resolutions are checked: the bot's option for a typo, and the one the
+    # framework requests will make, since they never carry the bot-level adapter.
     with {:ok, _adapter} <- ExGram.Adapter.resolve(opts),
+         {:ok, _framework_adapter} <- ExGram.Adapter.resolve(Keyword.delete(opts, :adapter)),
          {:ok, token} <- resolve_token(opts) do
       supervisor_name = opts[:name] || Module.concat(module, Supervisor)
       params = opts |> Keyword.put(:token, token) |> Keyword.put(:module, module)
