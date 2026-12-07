@@ -506,7 +506,9 @@ defmodule ExGram.Dsl do
 
   @doc """
   Returns `{:ok, user}` with the user who sent the update or message, and `:error` when
-  there is none. Pass the update or the message, not the context.
+  there is none. Pass the update or the message, not the context. Channel posts have no
+  sender: their `from` is empty, so they return `:error`. Use `extract_chat/1` or
+  `extract_id/1` when the chat is enough.
 
   ```elixir
   def handle({:text, _text, msg}, context) do

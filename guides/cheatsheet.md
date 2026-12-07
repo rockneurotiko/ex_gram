@@ -421,19 +421,31 @@ defmodule AdminMiddleware do
   use ExGram.Middleware
   
   def call(context, opts) do
-    {:ok, user} = ExGram.Dsl.extract_user(context.update)
-    admin_ids = Keyword.get(opts, :admins, [])
-    
-    if user.id in admin_ids do
-      add_extra(context, :user_id, user.id)
-    else
-      context
-      |> ExGram.Dsl.answer("⛔ Admin only")
-      |> halt()
+    case ExGram.Dsl.extract_user(context.update) do
+      {:ok, user} ->
+        if user.id in Keyword.get(opts, :admins, []) do
+          add_extra(context, :user_id, user.id)
+        else
+          context
+          |> ExGram.Dsl.answer("⛔ Admin only")
+          |> halt()
+        end
+
+      # A channel post has no sender, so there is no user to check. Only the channel's
+      # admins can post there, so the update goes through untouched.
+      :error ->
+        context
     end
   end
 end
 ```
+
+An update with no sender makes `extract_user/1` return `:error`: channel posts
+(`:channel_post`, `:edited_channel_post`) carry no `from`. A middleware sees every update,
+so one that matches `{:ok, user}` raises on them. Either let such an update through, as
+above, or halt it when the handler should only ever see user traffic. When the chat is
+enough, key on `extract_id/1` or `extract_chat/1`, which still work, so the user id is
+optional.
 
 ### Pagination
 

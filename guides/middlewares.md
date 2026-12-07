@@ -62,6 +62,11 @@ defmodule MyBot.Bot do
 end
 ```
 
+A middleware that matches `{:ok, user}` raises when the update carries no sender, which
+happens for channel posts (`:channel_post`, `:edited_channel_post`): their `from` is empty.
+Add an `:error` clause that continues or halts, or key on `extract_id/1` when the chat is
+enough. The examples below match the user, so they assume a sender.
+
 ### Module-based Middleware
 
 For more complex logic, implement the `ExGram.Middleware` behaviour:
