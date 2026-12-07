@@ -52,6 +52,22 @@ Every Bot API call goes through an adapter, resolved in this order:
 With no usable adapter a bot refuses to start and returns an `ExGram.Error` naming the
 missing dependencies, instead of failing on the first request.
 
+## Real-world checks
+
+`ExGram.Test` and the unit tests are the default. When a task needs proof of what Telegram
+really does (a method's accepted parameters, update shapes, button flows, edits, media, groups,
+channels, inline mode, stickers) or a comparison of this branch with `master`, use the lab under
+`lab/` and follow the `ex-gram-lab` skill in `.agents/skills/ex-gram-lab/SKILL.md`.
+
+- Run `lab/bin/doctor` first. It checks the bots, the Telethon login and the optional group and
+  channel, and says which fixes need a human.
+- The lab needs a root `.env` (gitignored) and a Telethon session in `lab/tglab/.state`
+  (gitignored). Setup is in `lab/SETUP.md`. Never read, print or commit either, and never ask
+  for a token, code or password in chat.
+- Keep it to the dedicated test bots and chats, with low volume. It is not part of `just ci`
+  and never runs in CI.
+- Report what was run, the evidence paths under `lab/runs/` and what was not validated.
+
 ## Writing
 
 Write no em dashes in this repository: not in code, comments, docs, guides, test names or

@@ -1,0 +1,8 @@
+/runs/
+.state/
+_build/
+/deps/
+__pycache__/
+*.session
+*.session-journal
+erl_crash.dump

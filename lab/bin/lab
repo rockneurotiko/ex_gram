@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Usage: lab/bin/lab [--lib master|<path>] <command> [args]   (see lab/README.md)
+set -euo pipefail
+LAB_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$LAB_DIR/.." && pwd)"
+
+LIB=""
+if [ "${1:-}" = "--lib" ]; then LIB="${2:?--lib needs master or a path}"; shift 2; fi
+
+case "$LIB" in
+  "") TARGET=default; LIBPATH="$ROOT" ;;
+  master)
+    TARGET=master; LIBPATH="$LAB_DIR/.state/lib-master"
+    if [ ! -e "$LIBPATH/mix.exs" ]; then
+      mkdir -p "$LAB_DIR/.state"
+      git -C "$ROOT" worktree add --detach "$LIBPATH" master >&2
+    fi ;;
+  *)
+    LIBPATH="$(cd "$LIB" && pwd)"
+    TARGET="path-$(printf '%s' "$LIBPATH" | cksum | cut -d' ' -f1)" ;;
+esac
+
+STATE="$LAB_DIR/.state/$TARGET"
+mkdir -p "$STATE"
+export LAB_TARGET="$TARGET" LAB_EXGRAM_PATH="$LIBPATH" LAB_ROOT="$ROOT"
+export MIX_BUILD_PATH="$STATE/_build" MIX_DEPS_PATH="$STATE/deps"
+
+export LAB_PWD="$PWD"
+cd "$LAB_DIR"
+# Mix prints progress on stdout, which must stay a single JSON object
+{ mix deps.get && mix compile; } >&2
+exec mix run --no-compile -e 'Lab.CLI.main(System.argv())' -- "$@"

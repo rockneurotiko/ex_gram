@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Preflight for the whole lab: prints ONE JSON object, exit 0 if every required check passes, else 1.
+# Usage: lab/bin/doctor [--probe]   (see lab/SETUP.md; LAB_ENV_FILE and LAB_STATE_DIR redirect the lab)
+set -uo pipefail
+LAB_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+
+"$LAB_DIR/bin/lab" doctor "$@" >"$tmp/lab.json" 2>"$tmp/lab.err"
+"$LAB_DIR/tglab/tglab" doctor >"$tmp/tg_doctor.json" 2>"$tmp/tg_doctor.err"
+"$LAB_DIR/tglab/tglab" me >"$tmp/tg_me.json" 2>"$tmp/tg_me.err"
+
+# the username check needs the test bot's name from the Elixir layer
+user="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["data"]["info"]["test_bot"]["username"])' "$tmp/lab.json" 2>/dev/null || true)"
+if [ -n "$user" ] && grep -q '"ok": *true' "$tmp/tg_me.json"; then
+  "$LAB_DIR/tglab/tglab" list --chat "@$user" --limit 1 >"$tmp/tg_peer.json" 2>"$tmp/tg_peer.err"
+fi
+
+python3 - "$tmp" <<'PY'
+import json, os, sys
+tmp = sys.argv[1]
+
+def load(name):
+    try:
+        with open(f"{tmp}/{name}") as f:
+            lines = [l for l in f.read().splitlines() if l.strip()]
+        return json.loads(lines[-1]) if lines else None
+    except (OSError, ValueError):
+        return None
+
+def tail(name):
+    try:
+        return open(f"{tmp}/{name}").read().strip()[-300:]
+    except OSError:
+        return ""
+
+def chk(name, ok, problem=None, fix=None, by=None, severity="required", **extra):
+    c = {"name": name, "ok": bool(ok), "severity": severity}
+    if not ok:
+        c.update(problem=problem, fix=fix, fix_by=by)
+    c.update(extra)
+    return c
+
+lab = load("lab.json")
+checks, info = [], {}
+if lab and isinstance(lab.get("data"), dict) and "checks" in lab["data"]:
+    checks += lab["data"]["checks"]
+    info = lab["data"].get("info", {})
+else:
+    err = (lab or {}).get("error") or tail("lab.err") or "no output"
+    checks.append(chk("lab_layer", False, f"lab/bin/lab doctor produced no report: {err}",
+                      "Run lab/bin/lab doctor by hand and read stderr; usually mix deps or compile failed.", "agent"))
+
+tgd, me = load("tg_doctor.json"), load("tg_me.json")
+cred = bool(tgd and tgd.get("ok") and tgd["data"].get("credentials_present"))
+checks.append(chk("telethon_credentials", cred, "TEST_API_ID / TEST_API_HASH missing (or tglab did not run)",
+                  "Get api_id and api_hash at my.telegram.org > API development tools and add them to the env file.", "human"))
+logged = bool(me and me.get("ok"))
+if logged:
+    checks.append(chk("telethon_session", True, id=me["data"]["id"]))
+else:
+    e = (me or {}).get("error", {})
+    checks.append(chk("telethon_session", False, e.get("message") or tail("tg_me.err") or "tglab me failed",
+                      "The human logs in once: lab/tglab/tglab login-start --phone +<number>, then login-finish --code <code> "
+                      "(code and 2FA password are typed by the human, never sent to an agent in chat).", "human"))
+
+owner = info.get("business_owner_id")
+if logged and owner is not None:
+    same = me["data"]["id"] == owner
+    checks.append(chk("same_account", same,
+                      "LOUD: the Telethon account is NOT the owner of the secretary's business connection; "
+                      "'say' and 'tglab send' would act as different people",
+                      "Log in with the account that connected the secretary in Chat Automation, or reconnect the "
+                      "secretary from the Telethon account (human). Delete lab/tglab/.state/session.session to relogin.", "human"))
+else:
+    checks.append(chk("same_account", False, "not checked: " + ("no Telethon session" if not logged else "no business connection"),
+                      "Fix telethon_session and business_connection first.", "agent"))
+
+peer = load("tg_peer.json")
+user = (info.get("test_bot") or {}).get("username")
+if peer is not None:
+    checks.append(chk("test_bot_resolvable", peer.get("ok"), (peer.get("error") or {}).get("message"),
+                      "Open a chat with the test bot from the owner's account in Telegram and send /start (human), then rerun.", "human"))
+else:
+    checks.append(chk("test_bot_resolvable", False, "not checked: " + ("no Telethon session" if not logged else "test bot unknown"),
+                      "Fix telethon_session and test_token first.", "agent"))
+
+failed = [c["name"] for c in checks if not c["ok"] and c["severity"] == "required"]
+warned = [c["name"] for c in checks if not c["ok"] and c["severity"] == "optional"]
+status = "failed" if failed else ("ok_with_warnings" if warned else "ok")
+print(json.dumps({"ok": not failed, "status": status, "failed_required": failed, "failed_optional": warned,
+                  "checks": checks, "info": info, "evidence": (lab or {}).get("evidence")}))
+sys.exit(1 if failed else 0)
+PY
