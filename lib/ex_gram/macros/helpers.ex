@@ -87,8 +87,19 @@ defmodule ExGram.Macros.Helpers do
       |> Enum.filter(fn [_n, t | _] -> Enum.any?(t, &input_rich_message_alias?/1) end)
       |> Enum.map(fn [n | _] -> {:input_rich_message, n} end)
 
-    direct_files ++ media_files ++ rich_message_files
+    sticker_files =
+      analyzed
+      |> Enum.filter(fn [_n, t | _] -> Enum.any?(t, &has_input_sticker_type?/1) end)
+      |> Enum.map(fn [n | _] -> {:input_sticker, n} end)
+
+    direct_files ++ media_files ++ rich_message_files ++ sticker_files
   end
+
+  defp has_input_sticker_type?({:array, types}) when is_list(types), do: Enum.any?(types, &input_sticker_alias?/1)
+  defp has_input_sticker_type?({:array, type}), do: input_sticker_alias?(type)
+  defp has_input_sticker_type?(type), do: input_sticker_alias?(type)
+
+  defp input_sticker_alias?(type), do: alias_name(type) == "InputSticker"
 
   defp input_rich_message_alias?(type), do: alias_name(type) == "InputRichMessage"
 
