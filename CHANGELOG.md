@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Upload the files of `InputSticker` parameters: `createNewStickerSet`, `addStickerToSet` and `replaceStickerInSet`
+  now accept `{:file, path}` and `{:file_content, content, filename}` in the `sticker` field, as the model documents,
+  instead of failing to encode the tuple.
 
 ## [0.72.0]
 - Update the Bot API models. The new method `setMySettings` changes the bot settings that used to be
