@@ -375,7 +375,9 @@ defmodule ExGram.TelemetryTest do
       # This test just verifies the event is not fired for a normal update.
       ExGram.Test.push_update(bot_name, update)
 
-      refute_receive {:telemetry, [:ex_gram, :handler, :exception], _, _}, 200
+      # push_update runs the handler inline and blocks until it completes, so an
+      # exception event would already be in the mailbox if one had been emitted.
+      refute_received {:telemetry, [:ex_gram, :handler, :exception], _, _}
     end
   end
 
@@ -570,7 +572,7 @@ defmodule ExGram.TelemetryTest do
         Polling.start_link(%{
           bot: bot_name,
           token: "fake-token",
-          get_updates_opts: [timeout: 30_000],
+          polling_timeout: 10,
           delete_webhook: false
         })
 
@@ -734,6 +736,7 @@ defmodule ExGram.TelemetryTest do
         Polling.start_link(%{
           bot: bot_name,
           token: "fake-token",
+          polling_timeout: 10,
           delete_webhook: false
         })
 
@@ -767,6 +770,7 @@ defmodule ExGram.TelemetryTest do
         Polling.start_link(%{
           bot: bot_name,
           token: "fake-token",
+          polling_timeout: 10,
           delete_webhook: false
         })
 

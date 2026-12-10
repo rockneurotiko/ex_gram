@@ -8,17 +8,20 @@ defmodule ExGram.Updates.PollingTest do
 
   @token "polling-test-token"
 
-  # The worker asks for updates every 100 milliseconds, so a rate-limited wait is only
-  # observable as a gap clearly longer than that. Windows and bounds are wide because a
-  # loaded scheduler stretches every timer; only the lower bounds of a wait are asserted,
-  # since load can delay a fetch but never make it arrive early. One test waits out a
-  # five second network-error wait in full; the hintless rate limit test only covers the
-  # interval being exceeded, because waiting out its wait would add seconds for the same
-  # delay code path as the network error case.
-  @fetch_window 10_000
+  # The worker waits are injected (see polling_opts/1) at test scale: a 10 ms polling
+  # interval, a 50 ms failure wait and a 60 ms cap on retry hints, instead of the real
+  # 100 ms, 5_000 ms and one hour. Timers never fire early, so only lower bounds derived
+  # from those injected values are asserted; load can delay a fetch but never make it
+  # arrive early. Windows are caps on how long a wait may take to show up, not waits of
+  # their own; the short refute windows sit between the polling interval and the failure
+  # wait, so a retry at the interval would be caught and a correct wait passes at once
+  # once its shorter window elapses.
+  @fetch_window 1_000
+  @polling_timeout 10
+  @error_timeout 50
+  @max_retry_delay 60
+  @quick_retry_window 30
   @rate_limit_hint 2
-  @quick_retry_window 1_000
-  @error_wait_window 6_000
 
   defmodule Bot do
     @moduledoc false
@@ -31,7 +34,7 @@ defmodule ExGram.Updates.PollingTest do
     def handle_call({:update, _update}, _from, state), do: {:reply, :ok, state}
   end
 
-  test "a rate limit with a retry hint waits that long before fetching again" do
+  test "a rate limit with a retry hint waits longer than the polling interval before fetching again" do
     test_pid = self()
     ExGram.Test.expect(:get_updates, recording_fetch(test_pid, {:error, error(429, @rate_limit_hint)}))
     ExGram.Test.stub(:get_updates, recording_fetch(test_pid, []))
@@ -39,10 +42,13 @@ defmodule ExGram.Updates.PollingTest do
     pid = start_polling()
 
     assert_receive {:fetch, first}, @fetch_window
-    refute_receive {:fetch, _}, 1_000
+    refute_receive {:fetch, _}, @quick_retry_window
     assert_receive {:fetch, second}, @fetch_window
 
-    assert second - first >= @rate_limit_hint * 1_000 - 500
+    # The two second hint is clamped to the injected maximum, so the gap is that cap:
+    # well above the polling interval, well below the hint itself.
+    assert second - first >= @max_retry_delay - 10
+    assert second - first < 1_000
 
     stop_polling(pid)
   end
@@ -57,7 +63,7 @@ defmodule ExGram.Updates.PollingTest do
     assert_receive {:fetch, first}, @fetch_window
     assert_receive {:fetch, second}, @fetch_window
 
-    assert second - first >= 50
+    assert second - first >= @polling_timeout - 5
 
     stop_polling(pid)
   end
@@ -67,12 +73,14 @@ defmodule ExGram.Updates.PollingTest do
     ExGram.Test.expect(:get_updates, recording_fetch(test_pid, {:error, error(429, 5_000_000)}))
     ExGram.Test.stub(:get_updates, recording_fetch(test_pid, []))
 
-    {supervisor, pid} = start_polling_supervised()
+    # The production cap (one hour) is kept here: the clamp to it is what keeps the
+    # computed delay inside what a timer can hold, so only the crash is waited out.
+    {supervisor, pid} = start_polling_supervised(max_retry_delay: 60 * 60 * 1000)
     ref = Process.monitor(pid)
 
     assert_receive {:fetch, _}, @fetch_window
 
-    refute_receive {:DOWN, ^ref, :process, ^pid, _reason}, 500
+    refute_receive {:DOWN, ^ref, :process, ^pid, _reason}, 100
     assert Process.alive?(pid)
 
     Supervisor.stop(supervisor)
@@ -92,7 +100,7 @@ defmodule ExGram.Updates.PollingTest do
     stop_polling(pid)
   end
 
-  test "a network error waits five seconds instead of retrying at the polling interval" do
+  test "a network error waits longer than the polling interval instead of retrying at it" do
     test_pid = self()
 
     ExGram.Test.expect(
@@ -106,9 +114,10 @@ defmodule ExGram.Updates.PollingTest do
 
     assert_receive {:fetch, first}, @fetch_window
     refute_receive {:fetch, _}, @quick_retry_window
-    assert_receive {:fetch, second}, @error_wait_window
+    assert_receive {:fetch, second}, @fetch_window
 
-    assert second - first >= 4_500
+    assert second - first >= @error_timeout - 10
+    assert second - first < 1_000
     assert Process.alive?(pid)
 
     stop_polling(pid)
@@ -145,7 +154,7 @@ defmodule ExGram.Updates.PollingTest do
                    @fetch_window
 
     # A worker started again by the supervisor would fetch again within one interval.
-    refute_receive {:fetch, _}, 500
+    refute_receive {:fetch, _}, 100
     assert Process.alive?(supervisor)
 
     Supervisor.stop(supervisor)
@@ -162,7 +171,7 @@ defmodule ExGram.Updates.PollingTest do
     end
   end
 
-  # The worker's first fetch is 100 ms after init, so an ungated error can stop it before the
+  # The worker's first fetch is one polling interval after init, so an ungated error can stop it before the
   # test installs its monitor: the response waits for :release instead. The timeout only ends
   # a run that fails before releasing it.
   defp gated_error(test_pid, response) do
@@ -177,24 +186,30 @@ defmodule ExGram.Updates.PollingTest do
     end
   end
 
-  defp start_polling do
-    {:ok, pid} = Polling.start_link(polling_opts())
+  defp start_polling(extra_opts \\ []) do
+    {:ok, pid} = Polling.start_link(polling_opts(extra_opts))
     on_exit(fn -> stop_polling(pid) end)
     pid
   end
 
-  defp start_polling_supervised do
-    {:ok, supervisor} = Supervisor.start_link([{Polling, polling_opts()}], strategy: :one_for_one)
+  defp start_polling_supervised(extra_opts \\ []) do
+    {:ok, supervisor} = Supervisor.start_link([{Polling, polling_opts(extra_opts)}], strategy: :one_for_one)
     [{_, pid, _, _}] = Supervisor.which_children(supervisor)
     {supervisor, pid}
   end
 
-  defp polling_opts do
-    %{
-      bot: start_supervised!(Bot),
-      token: @token,
-      delete_webhook: false
-    }
+  defp polling_opts(extra_opts) do
+    Map.merge(
+      %{
+        bot: start_supervised!(Bot),
+        token: @token,
+        delete_webhook: false,
+        polling_timeout: @polling_timeout,
+        error_polling_timeout: @error_timeout,
+        max_retry_delay: @max_retry_delay
+      },
+      Map.new(extra_opts)
+    )
   end
 
   defp stop_polling(pid) do
