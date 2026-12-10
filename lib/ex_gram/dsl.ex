@@ -13,6 +13,7 @@ defmodule ExGram.Dsl do
   """
 
   alias ExGram.Cnt
+  alias ExGram.Model.CallbackQuery
   alias ExGram.Model.Chat
   alias ExGram.Model.InlineKeyboardMarkup
   alias ExGram.Model.InlineQueryResult
@@ -202,7 +203,8 @@ defmodule ExGram.Dsl do
     EditInline |> Responses.new(%{text: text, ops: ops}) |> add_answer(cnt)
   end
 
-  @spec edit(Cnt.t(), :markup, Message.t(), keyword()) :: Cnt.t()
+  @spec edit(Cnt.t(), :markup, Message.t() | Update.t() | CallbackQuery.t(), keyword()) ::
+          Cnt.t()
   def edit(cnt, :markup, m, ops) do
     EditMarkup |> Responses.new(%{ops: ops}) |> Responses.set_msg(m) |> add_answer(cnt)
   end
@@ -225,7 +227,8 @@ defmodule ExGram.Dsl do
 
   See the [Sending Messages guide](sending-messages.md).
   """
-  @spec edit(Cnt.t(), :inline, Message.t(), String.t(), keyword()) :: Cnt.t()
+  @spec edit(Cnt.t(), :inline, Message.t() | Update.t() | CallbackQuery.t(), String.t(), keyword()) ::
+          Cnt.t()
   def edit(cnt, :inline, m, text, ops) do
     EditInline
     |> Responses.new(%{text: text, ops: ops})
@@ -777,7 +780,6 @@ defmodule ExGram.Dsl do
   def handle({:message, msg}, context) do
     case extract_message_type(msg) do
       {:ok, :photo} -> answer(context, "Nice picture!")
-      {:ok, :text} -> answer(context, "Send me a picture instead")
       _ -> context
     end
   end
@@ -812,8 +814,9 @@ defmodule ExGram.Dsl do
   @doc """
   Returns the arguments that address, for editing, the message carried by the given update
   or callback query: `message_id` and `chat_id` for a regular message, or
-  `inline_message_id` for an inline one. The update has to carry the message itself, not
-  only the callback query. The edit responses call it, so a handler rarely needs it.
+  `inline_message_id` for an inline one. A callback query nested in an update is unwrapped,
+  and a bare message is accepted as it is. The edit responses call it, so a handler rarely
+  needs it.
 
   ```elixir
   def handle({:callback_query, query}, context) do
@@ -825,6 +828,11 @@ defmodule ExGram.Dsl do
   See the [Sending Messages guide](sending-messages.md).
   """
   def extract_inline_id_params(%{message: %{message_id: mid}} = m), do: %{message_id: mid, chat_id: extract_id(m)}
+
+  def extract_inline_id_params(%{callback_query: m}) when not is_nil(m), do: extract_inline_id_params(m)
+
+  def extract_inline_id_params(%{message_id: mid, chat: %{id: chat_id}}) when is_integer(mid),
+    do: %{message_id: mid, chat_id: chat_id}
 
   def extract_inline_id_params(%{inline_message_id: mid}), do: %{inline_message_id: mid}
 

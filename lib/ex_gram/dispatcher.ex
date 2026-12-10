@@ -510,8 +510,14 @@ defmodule ExGram.Dispatcher do
 
       case result do
         %Cnt{} = cnt ->
-          %Cnt{responses: responses} = ExGram.Dsl.send_answers(cnt)
-          handle_responses(responses, state)
+          # Checked before send_answers/1, which sets halted itself once answers are sent:
+          # a handler halt with nothing sent reads as :halted, as a middleware halt does.
+          if halted?(cnt) and cnt.responses == [] do
+            :halted
+          else
+            %Cnt{responses: responses} = ExGram.Dsl.send_answers(cnt)
+            handle_responses(responses, state)
+          end
 
         # The default handle/2 returns this when no pattern matched, so it is the ordinary path.
         %ExGram.Error{code: :not_handled} ->

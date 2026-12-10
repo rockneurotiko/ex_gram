@@ -1284,7 +1284,7 @@ defmodule ExGram.BotTest do
     test "a handler that queues an answer and then halts sends nothing for a direct call", context do
       bot_name = start_bot_for(context, QueueThenHaltHandlerBot)
 
-      _response = GenServer.call(bot_name, :payload)
+      assert :halted = GenServer.call(bot_name, :payload)
 
       assert_received {:handler_ran, _}
       assert ExGram.Test.get_calls() == []

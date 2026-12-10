@@ -53,6 +53,27 @@ defmodule ExGram.DslTest do
       assert %EditMarkup{message_id: ^message_id, chat_id: ^chat_id, ops: ^ops} = answer
     end
 
+    test "queues a markup edit of an inline callback carried by an update" do
+      callback = build_callback_query(%{inline_message_id: "inline-1"})
+      update = build_update(%{callback_query: callback})
+      ops = [reply_markup: %{inline_keyboard: []}]
+
+      assert %Cnt{answers: [{:response, answer}]} = edit(Cnt.new(), :markup, update, ops)
+
+      assert %EditMarkup{inline_message_id: "inline-1", ops: ^ops} = answer
+    end
+
+    test "queues a markup edit of a bare message" do
+      message = build_message()
+      message_id = message.message_id
+      chat_id = message.chat.id
+      ops = [reply_markup: %{inline_keyboard: []}]
+
+      assert %Cnt{answers: [{:response, answer}]} = edit(Cnt.new(), :markup, message, ops)
+
+      assert %EditMarkup{message_id: ^message_id, chat_id: ^chat_id, ops: ^ops} = answer
+    end
+
     test "raises the library error when the kind is not an edit kind" do
       error = assert_raise(ExGram.Error, fn -> edit(Cnt.new(), :reply, "edited", []) end)
 
@@ -77,6 +98,15 @@ defmodule ExGram.DslTest do
 
       assert %EditInline{text: "edited", message_id: ^message_id, chat_id: ^chat_id, ops: ^ops} =
                answer
+    end
+
+    test "queues an inline edit of an inline callback carried by an update" do
+      callback = build_callback_query(%{inline_message_id: "inline-1"})
+      update = build_update(%{callback_query: callback})
+
+      assert %Cnt{answers: [{:response, answer}]} = edit(Cnt.new(), :inline, update, "edited", [])
+
+      assert %EditInline{text: "edited", inline_message_id: "inline-1", ops: []} = answer
     end
 
     test "queues a markup edit of a message, ignoring its text argument" do

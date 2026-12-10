@@ -34,7 +34,9 @@
   `FunctionClauseError`, so a caller can rescue the library's own error type.
 - `ExGram.Dsl.extract_response_id/1` returns `:error` for a shape that carries no id instead of
   raising `FunctionClauseError`.
-- Polling waits `retry_after` when the Bot API rate limits a request, falls back to a five second
+- Polling waits `retry_after` when the Bot API rate limits a request, clamped between the polling
+  interval and one hour by default (`max_retry_delay:`, 3,600,000 ms, configurable per bot along
+  with `polling_timeout:` and `error_polling_timeout:`), falls back to a five second
   wait when the hint is missing or the request fails another way, logs each failed fetch by its
   error message alone, and stops the updates worker with
   `{:shutdown, {:authentication_failed, code}}` on a rejected token instead of retrying forever.

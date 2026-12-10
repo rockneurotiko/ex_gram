@@ -436,8 +436,12 @@ defmodule AdminMiddleware do
       # the chat is explicitly trusted: senderless traffic does not pass by default.
       :error ->
         case ExGram.Dsl.extract_chat(context.update) do
-          {:ok, chat} when chat.id in Keyword.get(opts, :trusted_chats, []) ->
-            context
+          {:ok, chat} ->
+            if chat.id in Keyword.get(opts, :trusted_chats, []) do
+              context
+            else
+              halt(context)
+            end
 
           _ ->
             halt(context)
