@@ -35,13 +35,27 @@ defmodule ExGram.Adapter do
   callback. One that is not is rejected with an `ExGram.Error` instead of being handed to
   the caller, so a misconfigured application fails at startup instead of on its first
   request. When none of the built-in adapters can be used the error names the missing
-  dependencies.
+  dependencies. Passing `adapter: false` (per call or in the configuration) is rejected
+  the same way, as `:invalid_adapter`, rather than falling through to the next source;
+  only an absent or `nil` adapter means "not chosen here".
   """
   @spec resolve(keyword()) :: {:ok, module()} | {:error, ExGram.Error.t()}
   def resolve(opts \\ []) do
-    case Keyword.get(opts, :adapter) || ExGram.Config.get(:ex_gram, :adapter) do
+    case fetch_adapter(opts) do
       nil -> builtin_adapter()
       adapter -> validate(adapter)
+    end
+  end
+
+  # A present `adapter: false` is a choice, not an absence: it is validated (and
+  # rejected) like any other non-module, instead of falling through to the
+  # configured or built-in adapter. Only a missing key or an explicit `nil`
+  # means "not chosen here", so the configuration is consulted next.
+  defp fetch_adapter(opts) do
+    case Keyword.fetch(opts, :adapter) do
+      {:ok, nil} -> ExGram.Config.get(:ex_gram, :adapter)
+      {:ok, adapter} -> adapter
+      :error -> ExGram.Config.get(:ex_gram, :adapter)
     end
   end
 
@@ -85,14 +99,29 @@ defmodule ExGram.Adapter do
   defp no_adapter_message do
     unavailable =
       Enum.map_join(@builtin_adapters, ", ", fn {adapter, dependency} ->
-        "#{inspect(adapter)} needs #{inspect(dependency)}"
+        "#{inspect(adapter)}: #{unavailable_reason(adapter, dependency)}"
       end)
 
-    "No HTTP adapter available: #{unavailable}, and none of them is loaded. The adapter is " <>
+    "No HTTP adapter available: #{unavailable}. The adapter is " <>
       "resolved from the :adapter option of the call, then the :ex_gram, :adapter configuration, " <>
       "then ExGram.Adapter.Req when Req is loaded, then ExGram.Adapter.Tesla when Tesla is " <>
       "loaded. Add the dependency of the adapter you want or configure one with " <>
       "config :ex_gram, adapter: MyAdapter."
+  end
+
+  # Only called when no candidate is usable, so reaching the last clause means the
+  # adapter module loaded but does not export request/4.
+  defp unavailable_reason(adapter, dependency) do
+    cond do
+      not Code.ensure_loaded?(dependency) ->
+        "needs #{inspect(dependency)}, which is not loaded"
+
+      not Code.ensure_loaded?(adapter) ->
+        "#{inspect(adapter)} is not loaded"
+
+      true ->
+        "does not export request/4"
+    end
   end
 
   @doc """
@@ -126,6 +155,12 @@ defmodule ExGram.Adapter do
   defp classify(status, %{ok: true, result: result}) when status in 200..299, do: {:ok, result}
 
   defp classify(_status, %{ok: false, error_code: _, description: _} = body) do
+    {:error, ExGram.Error.from_api_response(body)}
+  end
+
+  # A custom adapter may hand over a raw JSON map, so an error envelope keyed by
+  # strings classifies as the same API error as its atom-keyed twin.
+  defp classify(_status, %{"ok" => false, "error_code" => _, "description" => _} = body) do
     {:error, ExGram.Error.from_api_response(body)}
   end
 

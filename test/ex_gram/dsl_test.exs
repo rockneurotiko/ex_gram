@@ -21,6 +21,14 @@ defmodule ExGram.DslTest do
 
       assert %Cnt{answers: [{:response, %EditMarkup{ops: ^ops}}]} = edit(Cnt.new(), :markup, ops)
     end
+
+    test "raises the library error when the kind is not an edit kind" do
+      error = assert_raise(ExGram.Error, fn -> edit(Cnt.new(), :reply, "edited") end)
+
+      assert %ExGram.Error{code: :invalid_dsl_args} = error
+      assert Exception.message(error) =~ ":reply"
+      assert Exception.message(error) =~ "edit/3 expects :inline or :markup as the second argument"
+    end
   end
 
   # --- edit/4 ---
@@ -43,6 +51,14 @@ defmodule ExGram.DslTest do
       assert %Cnt{answers: [{:response, answer}]} = edit(Cnt.new(), :markup, callback, ops)
 
       assert %EditMarkup{message_id: ^message_id, chat_id: ^chat_id, ops: ^ops} = answer
+    end
+
+    test "raises the library error when the kind is not an edit kind" do
+      error = assert_raise(ExGram.Error, fn -> edit(Cnt.new(), :reply, "edited", []) end)
+
+      assert %ExGram.Error{code: :invalid_dsl_args} = error
+      assert Exception.message(error) =~ ":reply"
+      assert Exception.message(error) =~ "edit/4 expects :inline or :markup as the second argument"
     end
   end
 
@@ -110,6 +126,12 @@ defmodule ExGram.DslTest do
       message = build_message(%{message_id: 8})
 
       assert extract_response_id(build_update(%{edited_channel_post: message})) == 8
+    end
+
+    test "returns :error when the shape carries no id" do
+      assert extract_response_id(build_update()) == :error
+      assert extract_response_id(%{}) == :error
+      assert extract_response_id(nil) == :error
     end
   end
 

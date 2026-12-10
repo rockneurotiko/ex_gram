@@ -126,11 +126,23 @@ defmodule ChannelBot do
   defp bot_name(cnt), do: cnt.name
 
   # shortcut: the owner id is only known when a driver started the bot (harness.py exports
-  # LAB_OWNER_ID), so a bot started by hand stays open; fail closed if the lab runs unattended.
+  # LAB_OWNER_ID); unset, blank or non-numeric fails closed. Set it by hand to run a bot by hand.
   defp owner?(%{from: %{id: id}}) when is_integer(id) do
     case System.get_env("LAB_OWNER_ID") do
-      nil -> true
-      owner -> String.to_integer(owner) == id
+      nil ->
+        false
+
+      owner ->
+        case String.trim(owner) do
+          "" ->
+            false
+
+          trimmed ->
+            case Integer.parse(trimmed) do
+              {owner_id, ""} -> owner_id == id
+              _ -> false
+            end
+        end
     end
   end
 

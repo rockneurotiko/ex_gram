@@ -2,12 +2,13 @@
 
 import argparse
 import difflib
+import json
 import os
 import shlex
 import shutil
 import tempfile
-
-import requests
+import urllib.error
+import urllib.request
 
 
 DEBUG = False
@@ -221,14 +222,16 @@ def generate_generic(model):
   end""".format(name, name, types_s, types_t, "{}", types_s, primitive_fn)
 
 
-def fetch_json(url):
+def fetch_json(url, headers=None):
     """Nothing is generated from a fetch that did not answer, so an unreachable, rejected or
     non-JSON input is an error here rather than an empty or stale definition further down."""
     try:
-        response = requests.get(url, timeout=30)
-        response.raise_for_status()
-        return response.json()
-    except (requests.RequestException, ValueError) as error:
+        request = urllib.request.Request(url, headers=headers or {})
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        raise SystemExit("could not fetch {}: HTTP {}: {}".format(url, error.code, error.reason or error))
+    except (OSError, ValueError) as error:
         raise SystemExit("could not fetch {}: {}".format(url, error))
 
 
@@ -239,8 +242,18 @@ def get_definition(version):
 def commit_and_date(version):
     """The commit the version resolves to and its date, so the header names the immutable commit
     that was used and the same version always renders the same text."""
-    commit = fetch_json("https://api.github.com/repos/{}/commits/{}".format(API_REPO, version))
-    return commit["sha"], commit["commit"]["committer"]["date"][:10]
+    url = "https://api.github.com/repos/{}/commits/{}".format(API_REPO, version)
+    token = os.environ.get("GITHUB_TOKEN")
+    headers = {"Authorization": "Bearer {}".format(token)} if token else None
+    commit = fetch_json(url, headers=headers)
+    try:
+        sha = commit["sha"]
+        date = commit["commit"]["committer"]["date"][:10]
+    except (KeyError, TypeError, IndexError) as error:
+        raise SystemExit("unexpected response from {}: missing commit sha or committer date ({})".format(url, error))
+    if not isinstance(sha, str) or not isinstance(date, str):
+        raise SystemExit("unexpected response from {}: missing commit sha or committer date".format(url))
+    return sha, date
 
 
 def maybe_replace(text, path="lib/ex_gram.ex"):
@@ -286,7 +299,7 @@ def parse_args():
 def generate(version):
     """The generated region, header included, for a spec version."""
     # The commit is resolved first and the definition is fetched by that sha: a tag that moves
-    # between the two requests would otherwise leave a header naming one commit and a body
+    # between the two fetches would otherwise leave a header naming one commit and a body
     # built from another.
     commit, date = commit_and_date(version)
     definition = get_definition(commit)

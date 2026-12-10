@@ -12,6 +12,7 @@ if Code.ensure_loaded?(Tesla) do
     @behaviour ExGram.Adapter
 
     alias Tesla.Adapter.Hackney
+    alias Tesla.Middleware.JSON
 
     require Logger
 
@@ -23,7 +24,7 @@ if Code.ensure_loaded?(Tesla) do
         {Tesla.Middleware.Headers, [{"Content-Type", "application/json"}]},
         {Tesla.Middleware.Logger, ExGram.Config.get(:ex_gram, Tesla.Middleware.Logger, level: :info)},
         {
-          Tesla.Middleware.JSON,
+          JSON,
           decode: &__MODULE__.custom_decode/1, encode: &__MODULE__.custom_encode/1
         }
       ]
@@ -36,7 +37,74 @@ if Code.ensure_loaded?(Tesla) do
     def request(verb, path, body, _opts) do
       body = encode_body(body)
 
-      verb |> do_request(path, body) |> ExGram.Adapter.response()
+      verb
+      |> do_request(path, body)
+      |> handle_result()
+      |> ExGram.Adapter.response()
+    end
+
+    # The JSON middleware reports a body it could not decode as a transport-shaped
+    # error tuple. Reporting it the way the Req adapter does, with the same code
+    # and message, keeps a decode failure from looking like a connection failure.
+    defp handle_result({:error, {JSON, :decode, reason}}) do
+      {:error, decode_error(reason)}
+    end
+
+    # The JSON middleware skips an empty body instead of decoding it, so it would
+    # reach the classifier as an empty string. Decoding it here gives it the same
+    # outcome the Req adapter gives an undecodable body.
+    defp handle_result({:ok, %Tesla.Env{body: body}}) when body in ["", nil] do
+      reason =
+        case ExGram.Encoder.decode("", keys: :atoms) do
+          {:error, reason} -> reason
+          _ -> "empty response body"
+        end
+
+      {:error, decode_error(reason)}
+    end
+
+    # A binary body reaches here when the JSON middleware left it encoded, or when it
+    # already decoded it to a string. For a JSON content type the middleware has done
+    # the decoding (and reported any failure through the tuple clause above), so the
+    # body passes to the classifier untouched: decoding a JSON string scalar such as
+    # "123" a second time would turn it into a number, and "foo" into a bogus body
+    # error. For a non-JSON content type the middleware skips decoding, so decoding
+    # here gives the Req adapter's outcome: a decoded body is classified as usual and
+    # an undecodable one is a body error. A non-binary body falls through untouched.
+    defp handle_result({:ok, %Tesla.Env{body: body} = env}) when is_binary(body) do
+      if json_content_type?(env) do
+        {:ok, env}
+      else
+        case custom_decode(body) do
+          {:ok, decoded} -> {:ok, %{env | body: decoded}}
+          {:error, reason} -> {:error, decode_error(reason)}
+        end
+      end
+    end
+
+    defp handle_result(result), do: result
+
+    # The content types the JSON middleware decodes responses for, matched the
+    # way the middleware matches them: the header name must be exactly
+    # "content-type" (as Tesla.get_header/2 looks it up, string comparison on
+    # the name as-is with no downcasing), and the value, trimmed and downcased,
+    # must start with one of them, up to any parameter such as a charset.
+    defp json_content_type?(env) do
+      Enum.any?(env.headers, fn {name, value} ->
+        name == "content-type" and json_value?(value)
+      end)
+    end
+
+    defp json_value?(value) do
+      normalized = value |> to_string() |> String.trim_leading() |> String.downcase()
+      Enum.any?(["application/json", "text/javascript"], &String.starts_with?(normalized, &1))
+    end
+
+    defp decode_error(reason) do
+      %ExGram.Error{
+        code: :invalid_response_body,
+        message: "The response body could not be decoded: #{inspect(reason)}"
+      }
     end
 
     defp new do

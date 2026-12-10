@@ -6,6 +6,16 @@ updates:
     schedule:
       interval: weekly
 
+  - package-ecosystem: mix
+    directory: "/lab"
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: pip
+    directory: "/lab/tglab"
+    schedule:
+      interval: weekly
+
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

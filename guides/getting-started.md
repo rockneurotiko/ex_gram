@@ -84,14 +84,16 @@ end
 
 Get your bot token from [@BotFather](https://t.me/botfather). The bot takes it from the
 `token:` option of the bot if it has one, then from `config :ex_gram, token: ...`. Only a
-non-empty string counts, so `nil` and `""` are missing. When neither place has a token the
-supervisor refuses to start and returns an `ExGram.Error` naming both.
+non-blank string counts as a token, so `nil`, `""` and a whitespace-only string are
+absent, and an absent `token:` option falls through to the configured token. When
+neither place has a token the supervisor refuses to start and returns an
+`ExGram.Error` naming both.
 
 The `token:` option is what [Multiple Bots](multiple-bots.md) uses to give each bot its own
 token. A single bot reads the application key, which is set in two places: one for
 development, one for production. Both take the token from `BOT_TOKEN`, so the variable has to
 be present wherever the project runs, `test` and CI included: the supervision tree starts the
-bot there as well. Give the bot `method: :test` there, with any non-empty value in
+bot there as well. Give the bot `method: :test` there, with any non-blank value in
 `BOT_TOKEN`, so a test run does not poll Telegram; [Testing](testing.md) has the setup.
 
 ### Development

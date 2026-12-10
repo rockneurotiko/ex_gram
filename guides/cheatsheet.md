@@ -317,7 +317,7 @@ defmodule MyBot.Bot do
 
   # Module middleware
   middleware(MyMiddleware)
-  middleware({MyMiddleware, [timeout: 5_000]})
+  middleware(MyMiddleware, timeout: 5_000)
 
   # Built-in
   middleware(ExGram.Middleware.IgnoreUsername)
@@ -428,13 +428,20 @@ defmodule AdminMiddleware do
         else
           context
           |> ExGram.Dsl.answer("⛔ Admin only")
+          |> ExGram.Dsl.send_answers()
           |> halt()
         end
 
-      # A channel post has no sender, so there is no user to check. Only the channel's
-      # admins can post there, so the update goes through untouched.
+      # A channel post has no sender, so there is no user to check. Fail closed unless
+      # the chat is explicitly trusted: senderless traffic does not pass by default.
       :error ->
-        context
+        case ExGram.Dsl.extract_chat(context.update) do
+          {:ok, chat} when chat.id in Keyword.get(opts, :trusted_chats, []) ->
+            context
+
+          _ ->
+            halt(context)
+        end
     end
   end
 end
@@ -442,8 +449,9 @@ end
 
 An update with no sender makes `extract_user/1` return `:error`: channel posts
 (`:channel_post`, `:edited_channel_post`) carry no `from`. A middleware sees every update,
-so one that matches `{:ok, user}` raises on them. Either let such an update through, as
-above, or halt it when the handler should only ever see user traffic. When the chat is
+so one that matches `{:ok, user}` raises on them. The example above fails closed for
+senderless updates: it lets one through only when its chat is in the `trusted_chats` opt,
+and halts it otherwise. When the chat is
 enough, key on `extract_id/1` or `extract_chat/1`, which still work, so the user id is
 optional.
 

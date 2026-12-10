@@ -47,7 +47,7 @@ audit: deps-audit hex-audit
 # compile step of its own is the recompile without optional dependencies. Dialyzer is run
 # without --format github, which changes how findings print, not what is checked.
 #
-# The generation check needs Python with requests and a mix that can format, so it runs after
+# The generation check needs Python (standard library only) and a mix that can format, so it runs after
 # the dependencies are compiled. It fetches the pinned spec and fails when the spec is
 # unreachable, not only when the generated code has drifted. It runs after the format check,
 # because it compares whole files: a whitespace slip in hand-written code would otherwise be

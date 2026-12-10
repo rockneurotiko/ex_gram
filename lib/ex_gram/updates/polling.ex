@@ -9,7 +9,8 @@ defmodule ExGram.Updates.Polling do
   `:delete_webhook` option).
 
   A rate-limited request waits the `retry_after` hint, clamped between one polling interval
-  and an hour, before asking again. An authentication error stops this worker instead of
+  and an hour, before asking again. A request that fails any other way, or without a hint,
+  waits five seconds. An authentication error stops this worker instead of
   retrying with a token the Bot API has already rejected.
 
   Configured with `config :ex_gram, updates: ExGram.Updates.Polling, polling: [...]`.
@@ -23,6 +24,7 @@ defmodule ExGram.Updates.Polling do
   require Logger
 
   @polling_timeout 100
+  @error_polling_timeout 5_000
   @rate_limit_code 429
   @authentication_code 401
   # Waiting longer than this is a silent death for the bot, not a backoff.
@@ -110,22 +112,21 @@ defmodule ExGram.Updates.Polling do
       {:ok, ExGram.get_updates!(opts)}
     rescue
       e in ExGram.Error ->
-        formatted_error = Exception.format(:error, e, __STACKTRACE__)
-        Logger.error("[ExGram] Error fetching updates: #{formatted_error}")
+        Logger.error("[ExGram] Error fetching updates: #{Exception.message(e)}")
         {:error, e}
     end
   end
 
-  # Anything that is not a rate limit carrying a wait hint keeps the normal cadence,
-  # so transient network failures are retried as fast as the polling interval allows.
-  # A hint is clamped to what this worker can wait out: a zero would poll as fast as the
-  # API answers, and a timer above 4 294 967 295 ms raises, which crashes the worker.
+  # A rate limit with a wait hint waits that hint, clamped to what this worker can wait out: a
+  # zero would poll as fast as the API answers, and a timer above 4 294 967 295 ms raises, which
+  # crashes the worker. Anything else waits five seconds, so a hintless rate limit or a transient
+  # network failure does not retry on the 100 ms polling interval.
   defp retry_delay(%ExGram.Error{code: @rate_limit_code, retry_after: seconds})
        when is_integer(seconds) and seconds >= 0 do
     seconds |> Kernel.*(1000) |> max(@polling_timeout) |> min(@max_retry_delay)
   end
 
-  defp retry_delay(_error), do: @polling_timeout
+  defp retry_delay(_error), do: @error_polling_timeout
 
   defp send_updates(updates, bot) do
     Enum.map(updates, &GenServer.call(bot, {:update, &1}))

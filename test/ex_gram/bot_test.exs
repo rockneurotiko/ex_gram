@@ -5,6 +5,7 @@ defmodule ExGram.BotTest do
   use ExGram.Test
 
   import ExGram.TestHelpers
+  import ExGram.TestSupport.CodeUnloading
 
   @moduletag :capture_log
 
@@ -1086,6 +1087,16 @@ defmodule ExGram.BotTest do
       def handle(info, cnt), do: Recorder.handle(info, cnt)
     end
 
+    defmodule QueueThenHaltHandlerBot do
+      @moduledoc false
+      use ExGram.Bot, name: :queue_then_halt_handler_bot
+
+      def handle(info, cnt) do
+        send(cnt.extra.test_pid, {:handler_ran, info})
+        cnt |> ExGram.Dsl.answer("queued by the handler") |> ExGram.Middleware.halt()
+      end
+    end
+
     defp start_bot_for(context, bot_module) do
       {bot_name, _} = ExGram.Test.start_bot(context, bot_module)
       bot_name
@@ -1148,6 +1159,15 @@ defmodule ExGram.BotTest do
 
       assert_received {:middleware_ran, :first}
       refute_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+
+    test "a handler that queues an answer and then halts sends nothing for an update", context do
+      bot_name = start_bot_for(context, QueueThenHaltHandlerBot)
+
+      assert :ok = send_update(bot_name)
+
+      assert_received {:handler_ran, _}
       assert ExGram.Test.get_calls() == []
     end
 
@@ -1259,6 +1279,15 @@ defmodule ExGram.BotTest do
       assert_received {:middleware_ran, :first}
       refute_received {:middleware_ran, :second}
       refute_received {:handler_ran, _}
+    end
+
+    test "a handler that queues an answer and then halts sends nothing for a direct call", context do
+      bot_name = start_bot_for(context, QueueThenHaltHandlerBot)
+
+      _response = GenServer.call(bot_name, :payload)
+
+      assert_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
     end
   end
 
@@ -1409,30 +1438,6 @@ defmodule ExGram.BotTest do
     test "a send naming an unusable adapter returns an error instead of raising" do
       assert {:error, %ExGram.Error{code: :invalid_adapter, metadata: %{method: "sendMessage"}}} =
                ExGram.send_message(123, "Hello", token: "TOKEN", adapter: Enum)
-    end
-
-    # The adapter modules only exist when their dependency was present at compile time, so the
-    # way to test a machine without them is to take their beams off the code path.
-    defp without_loaded(modules, fun) do
-      dirs =
-        modules
-        |> Enum.map(&:code.which/1)
-        |> Enum.reject(&(&1 in [:non_existing, :preloaded]))
-        |> Enum.map(&(&1 |> to_string() |> Path.dirname() |> String.to_charlist()))
-        |> Enum.uniq()
-
-      Enum.each(dirs, &:code.del_path/1)
-
-      Enum.each(modules, fn module ->
-        :code.purge(module)
-        :code.delete(module)
-      end)
-
-      try do
-        fun.()
-      after
-        Enum.each(dirs, &:code.add_patha/1)
-      end
     end
   end
 

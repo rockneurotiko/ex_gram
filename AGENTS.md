@@ -18,13 +18,14 @@ generator change, not a text edit. Everything outside the markers is hand writte
 
 ## Before reporting a result
 
-CI runs `mix format --check-formatted`, `mix credo`, `mix dialyzer`,
+CI runs `mix format --check-formatted`, the generation check (`python3 extractor.py --check`),
+`mix credo`, `mix dialyzer`,
 `mix test --warnings-as-errors`, a recompile without optional dependencies
 (`mix compile --force --warnings-as-errors --no-optional-deps`) and two dependency audits
 (`mix deps.audit --ignore-file .mix_audit_ignore`, `mix hex.audit`).
 
 `just ci` is the single command that runs what CI enforces: dependency compile, format
-check, credo, dialyzer, the tests, the recompile without optional dependencies and both
+check, generation check, credo, dialyzer, the tests, the recompile without optional dependencies and both
 dependency audits, in CI order, stopping at the first failure with its exit code.
 `just lint` is an alias for it. Never report a green run you did not make with it.
 

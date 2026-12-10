@@ -65,6 +65,8 @@ defmodule ExGram.Bot do
         ExGram.Bot.Supervisor.start_link(opts, __MODULE__)
       end
 
+      defoverridable start_link: 1, child_spec: 1
+
       # Default implementations
 
       @impl ExGram.Handler
@@ -102,10 +104,19 @@ defmodule ExGram.Bot do
             # Errors with no code (bad cast, bad token) would otherwise read "code nil".
             code_label = if code == nil, do: "", else: "code #{inspect(code)}: "
 
-            Logger.error("ExGram error#{method}: #{code_label}#{Exception.message(error)}")
+            # A long API description must not flood the log: the logged line is cut
+            # at about 500 characters while the returned error keeps its full message.
+            message = Exception.message(error)
+
+            message =
+              if String.length(message) > 500,
+                do: String.slice(message, 0, 500) <> "...",
+                else: message
+
+            Logger.error("ExGram error#{method}: #{code_label}#{message}")
 
           other ->
-            Logger.error("ExGram error: #{inspect(other)}")
+            Logger.error("ExGram error: #{inspect(other, limit: 50, printable_limit: 500)}")
         end
 
         error

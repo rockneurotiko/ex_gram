@@ -294,7 +294,7 @@ defmodule Lab.Doctor do
   defp probe_check(%{me: test}, _sec, _owner, _) do
     # delete_webhook: false keeps a webhook this bot may belong to another deployment: the
     # probe is a read-only round trip and must not remove anything it did not set.
-    {:ok, pid} = ProbeBot.start_link(method: :polling, token: Env.token(:test), delete_webhook: false)
+    {:ok, pid} = ProbeBot.start_link(method: {:polling, delete_webhook: false}, token: Env.token(:test))
     Process.sleep(1500)
     tag = "lab-probe-#{System.unique_integer([:positive])}"
 

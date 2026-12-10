@@ -229,11 +229,11 @@ end)
 ### Extracting Information
 
 ```elixir
-extract_id(context)           # Chat ID
-extract_user(context)         # User
-extract_message_id(context)   # Message ID
-extract_update_type(context)  # Update type
-extract_message_type(context) # Message type
+extract_id(msg)           # Chat ID
+extract_user(msg)         # User
+extract_message_id(msg)       # Message ID
+extract_update_type(update)   # Update type
+extract_message_type(msg) # Message type
 ```
 
 ### Low-Level API

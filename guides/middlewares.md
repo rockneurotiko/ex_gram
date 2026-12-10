@@ -82,9 +82,11 @@ defmodule MyBot.AuthMiddleware do
       # User is authorized, continue
       context
     else
-      # User is not authorized, halt processing
+      # User is not authorized, halt processing. Send the queued answer first: a halt
+      # stops the chain and the handler, and queued answers are not delivered after it.
       ExGram.Dsl.answer(context, "⛔ Access denied")
-      |> Map.put(:halted, true)
+      |> ExGram.Dsl.send_answers()
+      |> halt()
     end
   end
 
@@ -102,7 +104,7 @@ defmodule MyBot.Bot do
   use ExGram.Bot, name: :my_bot
 
   # Pass options to middleware
-  middleware({MyBot.AuthMiddleware, [allowed_users: [123456, 789012]]})
+  middleware(MyBot.AuthMiddleware, allowed_users: [123456, 789012])
 
   def handle({:command, "admin", _}, context) do
     # Only authorized users reach here
@@ -113,26 +115,31 @@ end
 
 ## Halting the Middleware Chain
 
-Set `halted: true` to stop processing:
+Call `halt/1` (imported by `use ExGram.Middleware`), or set `halted: true`, to stop processing:
 
 ```elixir
 def call(context, _opts) do
   if rate_limited?(context) do
     context
     |> ExGram.Dsl.answer("⏱️ Please wait before sending another command")
-    |> Map.put(:halted, true)
+    |> ExGram.Dsl.send_answers()
+    |> halt()
   else
     context
   end
 end
 ```
 
-When `halted: true`, no further middlewares or handlers execute.
+When halted, no further middlewares or handlers execute, at every entry point. Answers
+queued with `answer/2` are not delivered once halted, so call `ExGram.Dsl.send_answers()`
+before halting when a message must go out.
 
 ### `middleware_halted` vs `halted`
 
-- `middleware_halted: true` - Stop middleware chain, but run handler
-- `halted: true` - Stop everything (middlewares + handler)
+Both flags stop the middleware chain and the handler. They differ only in the setter:
+
+- `middleware_halted: true` - Set by `ExGram.Middleware.halt/1`
+- `halted: true` - Set directly, for example by `Map.put(context, :halted, true)` or by `send_answers/1`
 
 ## Enriching Context with Extra Data
 
@@ -244,7 +251,8 @@ defmodule MyBot.RateLimitMiddleware do
       {:error, retry_after} ->
         context
         |> ExGram.Dsl.answer("⏱️ Rate limited. Try again in #{retry_after}s")
-        |> Map.put(:halted, true)
+        |> ExGram.Dsl.send_answers()
+        |> halt()
     end
   end
 

@@ -78,6 +78,31 @@ defmodule ExGram.ErrorsTest do
       assert %{method: "sendMessage", parameters: [], bot: nil} = error.metadata
     end
 
+    test "records the method on a parameter error" do
+      assert {:error, %ExGram.Error{metadata: metadata}} = ExGram.get_chat(nil)
+
+      assert metadata == %{method: "getChat", bot: nil}
+    end
+
+    test "records the method and bot on a missing-token error" do
+      assert {:error, %ExGram.Error{code: :missing_token, metadata: metadata}} =
+               ExGram.send_message(123, "Hi", token: {:system, "BOT_TOKEN"})
+
+      assert metadata == %{method: "sendMessage", bot: nil}
+    end
+
+    test "records the method and bot on a missing-token error for a bot" do
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:error, %ExGram.Error{code: :missing_token, metadata: metadata}} =
+                   ExGram.send_message(123, "Hi", bot: :unregistered_errors_test_bot)
+
+          assert metadata == %{method: "sendMessage", bot: :unregistered_errors_test_bot}
+        end)
+
+      assert log =~ "not registered"
+    end
+
     test "records the method and the bot of a DSL answer" do
       assert {:ok, _} = Registry.register(Registry.ExGram, :errors_test_bot, "TOKEN")
 
@@ -134,6 +159,69 @@ defmodule ExGram.ErrorsTest do
 
     test "defaults to no retry hint" do
       assert %ExGram.Error{retry_after: nil} = %ExGram.Error{}
+    end
+
+    test "reads a string-keyed error body" do
+      error =
+        ExGram.Error.from_api_response(%{
+          "ok" => false,
+          "error_code" => 429,
+          "description" => "Too Many Requests: retry after 30",
+          "parameters" => %{"retry_after" => 30}
+        })
+
+      assert %ExGram.Error{code: 429, message: "Too Many Requests: retry after 30", retry_after: 30} = error
+      assert error.metadata == %{parameters: %{"retry_after" => 30}}
+    end
+
+    test "reads retry_after under a string key in atom-keyed parameters" do
+      error =
+        ExGram.Error.from_api_response(%{
+          ok: false,
+          error_code: 429,
+          description: "Too Many Requests",
+          parameters: %{"retry_after" => 7}
+        })
+
+      assert error.retry_after == 7
+    end
+
+    test "ignores a retry_after that is not a non-negative integer" do
+      for value <- [-1, "30", 1.5] do
+        error =
+          ExGram.Error.from_api_response(%{
+            ok: false,
+            error_code: 429,
+            description: "Too Many Requests",
+            parameters: %{"retry_after" => value}
+          })
+
+        assert error.retry_after == nil
+      end
+    end
+
+    test "accepts a mix of atom and string keys" do
+      error =
+        ExGram.Error.from_api_response(%{
+          "error_code" => 403,
+          description: "Forbidden",
+          parameters: %{retry_after: 3}
+        })
+
+      assert %ExGram.Error{code: 403, message: "Forbidden", retry_after: 3} = error
+    end
+
+    test "a body without a code or a description is an invalid API response, not a raise" do
+      assert %ExGram.Error{code: :invalid_api_response, message: message} =
+               ExGram.Error.from_api_response(%{ok: false})
+
+      assert message =~ "Invalid API error response"
+
+      assert %ExGram.Error{code: :invalid_api_response} =
+               ExGram.Error.from_api_response(%{"error_code" => 403})
+
+      assert %ExGram.Error{code: :invalid_api_response} =
+               ExGram.Error.from_api_response(:not_a_map)
     end
   end
 end

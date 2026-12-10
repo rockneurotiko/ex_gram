@@ -63,7 +63,10 @@ class Scenario:
 
     # ---- bot process ----
     def start_bot(self, file, module, secs=240, allowed=None):
-        subprocess.run([str(LAB / "bin" / "lab"), "drain"], capture_output=True, cwd=ROOT)
+        drained = subprocess.run([str(LAB / "bin" / "lab"), "drain"], capture_output=True, text=True, cwd=ROOT)
+        if drained.returncode != 0:
+            detail = drained.stdout.strip() or drained.stderr.strip()
+            raise SystemExit(json.dumps({"ok": False, "error": f"drain failed ({drained.returncode}): {detail}"}))
         before = set(glob.glob(str(LAB / "runs" / "*")))
         cmd = [str(LAB / "bin" / "lab")]
         if self.args.lib != "default":

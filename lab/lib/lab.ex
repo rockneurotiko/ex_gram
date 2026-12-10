@@ -111,9 +111,16 @@ defmodule Lab do
 
             update ->
               # Confirm only up to the reply that is returned: a second reply in the same
-              # batch must survive for the next wait. An unconfirmed reply would be handed
-              # back by the next wait, so a failed ack is returned instead.
-              with :ok <- ack(:secretary, ups, update.update_id), do: {:ok, update.business_message}
+              # batch must survive for the next wait. Ack before returning, so an
+              # unconfirmed reply is not handed back by the next wait. A definite API
+              # rejection (an error struct with an integer code) is returned as the
+              # error; a transport or otherwise ambiguous ack failure still returns
+              # the reply already held, accepting a possible duplicate next time.
+              case ack(:secretary, ups, update.update_id) do
+                :ok -> {:ok, update.business_message}
+                {:error, %ExGram.Error{code: code} = e} when is_integer(code) -> {:error, e}
+                {:error, _} -> {:ok, update.business_message}
+              end
           end
 
         {:error, _} = e ->

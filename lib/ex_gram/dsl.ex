@@ -178,6 +178,10 @@ defmodule ExGram.Dsl do
     EditMarkup |> Responses.new(%{ops: ops}) |> add_answer(cnt)
   end
 
+  def edit(_cnt, type, _arg) when type not in [:inline, :markup] do
+    invalid_edit_kind!(3, type)
+  end
+
   # /4
   @doc """
   Queues an edit of the message that triggered the update with options, its text with
@@ -201,6 +205,10 @@ defmodule ExGram.Dsl do
   @spec edit(Cnt.t(), :markup, Message.t(), keyword()) :: Cnt.t()
   def edit(cnt, :markup, m, ops) do
     EditMarkup |> Responses.new(%{ops: ops}) |> Responses.set_msg(m) |> add_answer(cnt)
+  end
+
+  def edit(_cnt, type, _arg, _ops) when type not in [:inline, :markup] do
+    invalid_edit_kind!(4, type)
   end
 
   # /5
@@ -231,9 +239,15 @@ defmodule ExGram.Dsl do
   end
 
   def edit(_cnt, type, _, _, _) do
+    invalid_edit_kind!(5, type)
+  end
+
+  defp invalid_edit_kind!(arity, type) do
     raise %ExGram.Error{
       code: :invalid_dsl_args,
-      message: "edit/5 expects :inline or :markup as the second argument, got: #{inspect(type)}"
+      message:
+        "edit/#{arity} expects :inline or :markup as the second argument, got: " <>
+          inspect(type, limit: 5, printable_limit: 50)
     }
   end
 
@@ -490,7 +504,7 @@ defmodule ExGram.Dsl do
 
   See the [Sending Messages guide](sending-messages.md).
   """
-  @spec extract_id(Update.t() | Message.t()) :: {:ok, integer()} | -1
+  @spec extract_id(Update.t() | Message.t()) :: integer()
   def extract_id(u) do
     case extract_chat(u) do
       {:ok, %{id: cid}} ->
@@ -632,6 +646,7 @@ defmodule ExGram.Dsl do
   def extract_response_id(%{edited_message: m}) when not is_nil(m), do: extract_response_id(m)
   def extract_response_id(%{channel_post: m}) when not is_nil(m), do: extract_response_id(m)
   def extract_response_id(%{edited_channel_post: m}) when not is_nil(m), do: extract_response_id(m)
+  def extract_response_id(_), do: :error
 
   @doc """
   Returns the message id of a message, or of the message an update carries, and `:error`
@@ -829,8 +844,9 @@ defmodule ExGram.Dsl do
   """
   @spec send_answers(Cnt.t()) :: Cnt.t()
   def send_answers(%Cnt{halted: true} = cnt), do: cnt
+  def send_answers(%Cnt{middleware_halted: true} = cnt), do: cnt
 
-  def send_answers(%Cnt{answers: answers, name: name, halted: false} = cnt) do
+  def send_answers(%Cnt{answers: answers, name: name, halted: false, middleware_halted: false} = cnt) do
     msg = extract_msg(cnt)
     responses = send_all_answers(answers, name, msg)
     %{cnt | responses: responses, halted: true}

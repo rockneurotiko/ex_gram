@@ -1,4 +1,5 @@
 defmodule StickerBot do
+  @moduledoc false
   use ExGram.Bot, name: :sticker_bot
 
   alias ExGram.Model.InputSticker
@@ -96,7 +97,7 @@ defmodule StickerBot do
       e -> Lab.note("step crashed #{Exception.message(e)}")
     after
       step("delete_sticker_set", ExGram.delete_sticker_set(set_name(), b))
-      step("get_sticker_set after delete_sticker_set", ExGram.get_sticker_set(set_name(), b) |> gone())
+      step("get_sticker_set after delete_sticker_set", set_name() |> ExGram.get_sticker_set(b) |> gone())
     end
 
     answer(cnt, "mgmt done")
@@ -115,7 +116,7 @@ defmodule StickerBot do
         try do
           ExGram.create_new_sticker_set(owner(), nested_set(label), "Lab nested", [sticker], b)
         rescue
-          e -> {:raised, Exception.message(e) |> String.slice(0, 120)}
+          e -> {:raised, e |> Exception.message() |> String.slice(0, 120)}
         end
 
       step("nested #{label} in InputSticker", result)
@@ -128,18 +129,26 @@ defmodule StickerBot do
   defp nested_set(label), do: "lab_nested_" <> label <> "_by_" <> bot_username()
 
   # The driver passes the owner and the bot username it read from the credentials.
-  defp owner, do: "LAB_OWNER_ID" |> System.fetch_env!() |> String.to_integer()
-  defp bot_username, do: System.fetch_env!("LAB_BOT_USERNAME")
-
-  # shortcut: an id is only known when a driver started the bot (harness.py exports LAB_OWNER_ID),
-  # so a bot started by hand stays open; fail closed here if the lab ever runs unattended.
-  defp owner?(%{from: %{id: id}}) when is_integer(id) do
+  # shortcut: an id is only known when a driver started the bot (harness.py exports
+  # LAB_OWNER_ID); unset, blank or non-numeric fails closed, so owner/0 is nil then.
+  # Set it by hand to run a bot by hand.
+  defp owner do
     case System.get_env("LAB_OWNER_ID") do
-      nil -> true
-      owner -> String.to_integer(owner) == id
+      nil ->
+        nil
+
+      value ->
+        case Integer.parse(String.trim(value)) do
+          {owner_id, ""} -> owner_id
+          _ -> nil
+        end
     end
   end
 
+  defp bot_username, do: System.fetch_env!("LAB_BOT_USERNAME")
+
+  # The owner check is not guard-friendly, so it reads owner/0 in the body.
+  defp owner?(%{from: %{id: id}}) when is_integer(id), do: owner() == id
   defp owner?(_msg), do: false
   defp set_name, do: "lab_sticker_by_" <> bot_username()
 
@@ -159,8 +168,7 @@ defmodule StickerBot do
   defp gone({:error, %{message: "Bad Request: STICKERSET_NOT_FOUND" <> _}} = e), do: {:ok, "gone: #{inspect(e)}"}
   defp gone(other), do: {:error, "still there: #{inspect(other)}"}
 
-  defp step(label, result),
-    do: Lab.note("step #{label}: #{inspect(result, limit: 8, printable_limit: 120)}")
+  defp step(label, result), do: Lab.note("step #{label}: #{inspect(result, limit: 8, printable_limit: 120)}")
 
   defp tag({:ok, _}), do: "ok"
   defp tag(_), do: "ERR"

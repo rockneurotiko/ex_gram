@@ -64,10 +64,7 @@ jobs:
 
       - name: Check generated code against the pinned spec
         if: ${{ matrix.run_linters }}
-        run: |
-          # Pinned: an unpinned install lets a new release change the check without a commit here.
-          python3 -m pip install --quiet "requests==2.34.2"
-          python3 extractor.py --check
+        run: python3 extractor.py --check
 
       - name: Run Credo
         if: ${{ matrix.run_linters }}

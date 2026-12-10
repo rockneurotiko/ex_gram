@@ -33,6 +33,9 @@ defmodule Lab.CLI do
         end
       end
 
+    # A failed evidence write turns a successful run into a non-zero exit, data kept.
+    code = if evidence_error && code == 0, do: 1, else: code
+
     out =
       case result do
         {:ok, data} -> %{ok: code == 0, data: data}
@@ -106,7 +109,8 @@ defmodule Lab.CLI do
     module = Module.concat([mod])
     Code.compile_file(path(file))
     Lab.note("starting #{inspect(module)} as the test bot for #{secs}s, allowed_updates: #{inspect(allowed)}")
-    opts = [method: :polling, token: Env.token(:test)] ++ if(allowed, do: [allowed_updates: allowed], else: [])
+    polling_opts = [delete_webhook: false] ++ if(allowed, do: [allowed_updates: allowed], else: [])
+    opts = [method: {:polling, polling_opts}, token: Env.token(:test)]
     {:ok, _} = module.start_link(opts)
     Process.sleep(secs * 1000)
     "ran #{inspect(module)} for #{secs}s"

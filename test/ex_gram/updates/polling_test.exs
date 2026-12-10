@@ -11,10 +11,14 @@ defmodule ExGram.Updates.PollingTest do
   # The worker asks for updates every 100 milliseconds, so a rate-limited wait is only
   # observable as a gap clearly longer than that. Windows and bounds are wide because a
   # loaded scheduler stretches every timer; only the lower bounds of a wait are asserted,
-  # since load can delay a fetch but never make it arrive early.
+  # since load can delay a fetch but never make it arrive early. One test waits out a
+  # five second network-error wait in full; the hintless rate limit test only covers the
+  # interval being exceeded, because waiting out its wait would add seconds for the same
+  # delay code path as the network error case.
   @fetch_window 10_000
   @rate_limit_hint 2
-  @retry_ceiling 1_500
+  @quick_retry_window 1_000
+  @error_wait_window 6_000
 
   defmodule Bot do
     @moduledoc false
@@ -74,27 +78,25 @@ defmodule ExGram.Updates.PollingTest do
     Supervisor.stop(supervisor)
   end
 
-  test "a rate limit without a retry hint uses the polling interval" do
+  test "a rate limit without a retry hint waits longer than the polling interval" do
     test_pid = self()
     ExGram.Test.expect(:get_updates, recording_fetch(test_pid, {:error, error(429, nil)}))
     ExGram.Test.stub(:get_updates, recording_fetch(test_pid, []))
 
     pid = start_polling()
 
-    assert_receive {:fetch, first}, @fetch_window
-    assert_receive {:fetch, second}, @fetch_window
-
-    assert second - first < @retry_ceiling
+    assert_receive {:fetch, _first}, @fetch_window
+    refute_receive {:fetch, _}, @quick_retry_window
+    assert Process.alive?(pid)
 
     stop_polling(pid)
   end
 
-  test "a network error is retried at the polling interval" do
+  test "a network error waits five seconds instead of retrying at the polling interval" do
     test_pid = self()
 
     ExGram.Test.expect(
       :get_updates,
-      2,
       recording_fetch(test_pid, {:error, %ExGram.Error{code: :econnrefused, message: "econnrefused"}})
     )
 
@@ -103,9 +105,10 @@ defmodule ExGram.Updates.PollingTest do
     pid = start_polling()
 
     assert_receive {:fetch, first}, @fetch_window
-    assert_receive {:fetch, second}, @fetch_window
+    refute_receive {:fetch, _}, @quick_retry_window
+    assert_receive {:fetch, second}, @error_wait_window
 
-    assert second - first < @retry_ceiling
+    assert second - first >= 4_500
     assert Process.alive?(pid)
 
     stop_polling(pid)

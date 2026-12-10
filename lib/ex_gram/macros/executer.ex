@@ -9,7 +9,7 @@ defmodule ExGram.Macros.Executer do
 
   # credo:disable-for-next-line
   def execute_method(name, verb, body, file_parameters, returned_type, ops, method_ops, mandatory_types, optional_types) do
-    token = ExGram.Token.fetch(ops)
+    token = ops |> ExGram.Token.fetch() |> normalize_token()
 
     debug = Keyword.get(ops, :debug, false)
 
@@ -72,15 +72,25 @@ defmodule ExGram.Macros.Executer do
         message =
           ~s(No token available in the request, make sure you have the token setup on the config or you used the parameter "token" or "bot" correctly)
 
-        {:error,
-         %ExGram.Error{
-           message: message
-         }}
+        with_method(
+          {:error, %ExGram.Error{code: :missing_token, message: message}},
+          name,
+          Keyword.get(ops, :bot)
+        )
 
       {:params, {:error, msg}} ->
-        {:error, %ExGram.Error{message: msg}}
+        with_method({:error, %ExGram.Error{message: msg}}, name, Keyword.get(ops, :bot))
     end
   end
+
+  # An empty or whitespace-only token would build a tokenless request path, so it
+  # counts as absent and takes the missing-token branch instead. A token with
+  # surrounding whitespace but real content is left untouched.
+  defp normalize_token(token) when is_binary(token) do
+    if String.trim(token) == "", do: nil, else: token
+  end
+
+  defp normalize_token(token), do: token
 
   defp build_path(token, name) do
     token_part = "/bot#{token}"
