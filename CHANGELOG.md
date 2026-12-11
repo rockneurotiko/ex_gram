@@ -32,6 +32,8 @@
 - Calling `ExGram.Dsl.edit/3`, `edit/4` or `edit/5` with an unknown edit kind raises
   `%ExGram.Error{code: :invalid_dsl_args}` naming the argument, instead of a bare string or a
   `FunctionClauseError`, so a caller can rescue the library's own error type.
+  `extract_inline_id_params/1` raises the same error when the target carries no
+  message or inline id.
 - `ExGram.Dsl.extract_response_id/1` returns `:error` for a shape that carries no id instead of
   raising `FunctionClauseError`.
 - Polling waits `retry_after` when the Bot API rate limits a request, clamped between the polling
@@ -40,6 +42,7 @@
   wait when the hint is missing or the request fails another way, logs each failed fetch by its
   error message alone, and stops the updates worker with
   `{:shutdown, {:authentication_failed, code}}` on a rejected token instead of retrying forever.
+  A `max_retry_delay` below `polling_timeout` raises at startup.
 - `ExGram.Adapter.resolve/1` picks the adapter in one place: the call's `adapter:` option, then
   `config :ex_gram, adapter:`, then `ExGram.Adapter.Req` when Req is loaded, then `ExGram.Adapter.Tesla`.
   A bot refuses to start with `%ExGram.Error{code: :no_adapter}` when none of them can be used, and that
@@ -62,8 +65,10 @@
   it run for the others. A halted request sends none of the queued answers, including the ones queued
   before the halt, which the cast, info and message paths used to send once the handler returned, and
   any a handler itself queued before halting. On
-  `ExGram.Bot.message/2` and on a direct call to the dispatcher a halt returns `:halted` instead of the
-  handler's list of sent answers, while an update (`{:update, _}`) keeps replying `:ok`.
+  `ExGram.Bot.message/2` and on a direct call to the dispatcher a middleware halt returns
+  `:halted` instead of the handler's list of sent answers, and in `:sync` mode a handler
+  that halts before sending anything does too, while an update (`{:update, _}`) keeps
+  replying `:ok`.
 - Fixed the middleware examples and docs: examples that queued an answer and halted without sending it
   now send it, the tuple form of `middleware/2` declarations is corrected, and the docs state that
   `halted` and `middleware_halted` both stop the chain and the handler and that queued answers need

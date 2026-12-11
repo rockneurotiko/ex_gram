@@ -109,6 +109,16 @@ defmodule ExGram.DslTest do
       assert %EditInline{text: "edited", inline_message_id: "inline-1", ops: []} = answer
     end
 
+    test "raises the library error when a callback carries no message or inline id" do
+      callback = build_callback_query(%{message: nil, inline_message_id: nil})
+      update = build_update(%{callback_query: callback})
+
+      error = assert_raise(ExGram.Error, fn -> edit(Cnt.new(), :inline, update, "edited", []) end)
+
+      assert %ExGram.Error{code: :invalid_dsl_args} = error
+      assert Exception.message(error) =~ "extract_inline_id_params/1"
+    end
+
     test "queues a markup edit of a message, ignoring its text argument" do
       message = build_message()
       message_id = message.message_id

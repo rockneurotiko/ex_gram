@@ -35,6 +35,23 @@ defmodule ExGram.TeslaBodyTest do
              call(~s("foo"), [{"content-type", "application/json"}])
   end
 
+  test "a JSON empty string body reaches the classifier as a string" do
+    assert {:error, %Error{code: :response_status_not_match, message: ""}} =
+             call(~s(""), [{"content-type", "application/json"}])
+  end
+
+  test "a JSON null body reaches the classifier as nil" do
+    assert {:error, %Error{code: :response_status_not_match, message: nil}} =
+             call("null", [{"content-type", "application/json"}])
+  end
+
+  test "a zero-byte body is still reported as a body error" do
+    assert {:error, %Error{code: :invalid_response_body, message: message}} =
+             call("", [{"content-type", "application/json"}])
+
+    assert message =~ "could not be decoded"
+  end
+
   test "a capitalised Content-Type header name does not trigger pass-through" do
     # The middleware looks the header up by the exact lowercase name, so a
     # capitalised name means it skips decoding and the wire body reaches the

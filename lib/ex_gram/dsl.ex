@@ -236,7 +236,8 @@ defmodule ExGram.Dsl do
     |> add_answer(cnt)
   end
 
-  @spec edit(Cnt.t(), :markup, Message.t(), String.t(), keyword()) :: Cnt.t()
+  @spec edit(Cnt.t(), :markup, Message.t() | Update.t() | CallbackQuery.t(), String.t(), keyword()) ::
+          Cnt.t()
   def edit(cnt, :markup, m, _, ops) do
     edit(cnt, :markup, m, ops)
   end
@@ -774,7 +775,9 @@ defmodule ExGram.Dsl do
           | :giveaway
   @doc """
   Returns `{:ok, type}` with the kind of message (`:text`, `:photo`, `:document` and so
-  on), or `:error` when it carries none of the known fields.
+  on), or `:error` when it carries none of the known fields. Text and captioned
+  messages reach the handler as `{:text, text, msg}`, so only uncaptioned media
+  arrives as `{:message, msg}`.
 
   ```elixir
   def handle({:message, msg}, context) do
@@ -834,7 +837,17 @@ defmodule ExGram.Dsl do
   def extract_inline_id_params(%{message_id: mid, chat: %{id: chat_id}}) when is_integer(mid),
     do: %{message_id: mid, chat_id: chat_id}
 
-  def extract_inline_id_params(%{inline_message_id: mid}), do: %{inline_message_id: mid}
+  def extract_inline_id_params(%{inline_message_id: mid}) when not is_nil(mid), do: %{inline_message_id: mid}
+
+  def extract_inline_id_params(other) do
+    raise %ExGram.Error{
+      code: :invalid_dsl_args,
+      message:
+        "extract_inline_id_params/1 expects a message or callback query carrying " <>
+          "a message or inline_message_id, got: " <>
+          inspect(other, limit: 5, printable_limit: 50)
+    }
+  end
 
   @doc """
   Executes every queued answer, records the results in `responses` and marks the context

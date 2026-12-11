@@ -12,15 +12,14 @@ defmodule ExGram.Updates.PollingTest do
   # interval, a 50 ms failure wait and a 60 ms cap on retry hints, instead of the real
   # 100 ms, 5_000 ms and one hour. Timers never fire early, so only lower bounds derived
   # from those injected values are asserted; load can delay a fetch but never make it
-  # arrive early. Windows are caps on how long a wait may take to show up, not waits of
-  # their own; the short refute windows sit between the polling interval and the failure
-  # wait, so a retry at the interval would be caught and a correct wait passes at once
-  # once its shorter window elapses.
+  # arrive early. Fetch windows are caps on how long a wait may take to show up, not
+  # waits of their own. Retry waits are asserted from the worker's own timestamps,
+  # never from refute windows anchored at the test process: a pause there would move
+  # the window over a correct retry and fail a worker that waited properly.
   @fetch_window 1_000
   @polling_timeout 10
   @error_timeout 50
   @max_retry_delay 60
-  @quick_retry_window 30
   @rate_limit_hint 2
 
   defmodule Bot do
@@ -42,7 +41,6 @@ defmodule ExGram.Updates.PollingTest do
     pid = start_polling()
 
     assert_receive {:fetch, first}, @fetch_window
-    refute_receive {:fetch, _}, @quick_retry_window
     assert_receive {:fetch, second}, @fetch_window
 
     # The two second hint is clamped to the injected maximum, so the gap is that cap:
@@ -93,8 +91,11 @@ defmodule ExGram.Updates.PollingTest do
 
     pid = start_polling()
 
-    assert_receive {:fetch, _first}, @fetch_window
-    refute_receive {:fetch, _}, @quick_retry_window
+    assert_receive {:fetch, first}, @fetch_window
+    assert_receive {:fetch, second}, @fetch_window
+
+    assert second - first >= @error_timeout - 10
+    assert second - first < 1_000
     assert Process.alive?(pid)
 
     stop_polling(pid)
@@ -113,12 +114,65 @@ defmodule ExGram.Updates.PollingTest do
     pid = start_polling()
 
     assert_receive {:fetch, first}, @fetch_window
-    refute_receive {:fetch, _}, @quick_retry_window
     assert_receive {:fetch, second}, @fetch_window
 
     assert second - first >= @error_timeout - 10
     assert second - first < 1_000
     assert Process.alive?(pid)
+
+    stop_polling(pid)
+  end
+
+  test "startup fails when max_retry_delay is below polling_timeout" do
+    Process.flag(:trap_exit, true)
+
+    assert {:error, {%ArgumentError{message: message}, _stack}} =
+             Polling.start_link(polling_opts(max_retry_delay: 5))
+
+    assert message =~ "max_retry_delay"
+  end
+
+  test "an unknown message during a retry wait does not shorten it" do
+    test_pid = self()
+    ExGram.Test.expect(:get_updates, recording_fetch(test_pid, {:error, error(429, nil)}))
+    ExGram.Test.stub(:get_updates, recording_fetch(test_pid, []))
+
+    pid = start_polling()
+
+    assert_receive {:fetch, first}, @fetch_window
+    send(pid, :not_a_fetch)
+    assert_receive {:fetch, second}, @fetch_window
+
+    assert second - first >= @error_timeout - 10
+    assert second - first < 1_000
+
+    stop_polling(pid)
+  end
+
+  test "repeated system state reads during a retry wait do not restart it" do
+    test_pid = self()
+    ExGram.Test.expect(:get_updates, recording_fetch(test_pid, {:error, error(500, nil)}))
+    ExGram.Test.stub(:get_updates, recording_fetch(test_pid, []))
+
+    pid = start_polling()
+
+    assert_receive {:fetch, first}, @fetch_window
+
+    # A GenServer timeout restarts in full on every system message, so reads
+    # faster than the wait would starve it; the explicit timer must not care.
+    spawn(fn ->
+      try do
+        for _ <- 1..60 do
+          :sys.get_state(pid)
+          Process.sleep(5)
+        end
+      catch
+        _, _ -> :ok
+      end
+    end)
+
+    assert_receive {:fetch, second}, 150
+    assert second - first < 1_000
 
     stop_polling(pid)
   end

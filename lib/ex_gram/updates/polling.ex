@@ -18,7 +18,8 @@ defmodule ExGram.Updates.Polling do
   or the `:polling` application config: the interval between successful
   fetches (100 ms by default), the wait after a failure with no usable hint
   (5_000 ms), and the longest a `retry_after` hint is waited out
-  (3_600_000 ms). Short values keep tests off the real clock while leaving
+  (3_600_000 ms). `max_retry_delay` must be at least `polling_timeout`, or
+  startup raises. Short values keep tests off the real clock while leaving
   the default behaviour unchanged.
 
   Configured with `config :ex_gram, updates: ExGram.Updates.Polling, polling: [...]`.
@@ -48,25 +49,29 @@ defmodule ExGram.Updates.Polling do
     start_time = ExGram.Telemetry.start([:updates, :init], %{bot: bot, method: :polling})
     opts = :ex_gram |> ExGram.Config.get(:polling, []) |> Keyword.merge(Keyword.new(opts))
 
+    if max_retry_delay(opts) < polling_timeout(opts) do
+      raise ArgumentError,
+            "max_retry_delay (#{inspect(max_retry_delay(opts))}) must be at least " <>
+              "polling_timeout (#{inspect(polling_timeout(opts))})"
+    end
+
     if Keyword.get(opts, :delete_webhook, true) do
       # Clean webhook
       ExGram.delete_webhook(token: token)
     end
 
-    Process.send_after(self(), {:fetch, :update_id}, polling_timeout(opts))
+    timer = Process.send_after(self(), {:fetch, :update_id}, polling_timeout(opts))
     ExGram.Telemetry.stop([:updates, :init], start_time, %{bot: bot, method: :polling})
-    {:ok, {bot, token, -1, opts}}
+    {:ok, {bot, token, -1, opts, timer}}
   end
 
-  def terminate(_reason, {bot, _token, _uid, _opts}) do
+  def terminate(_reason, {bot, _token, _uid, _opts, _timer}) do
     ExGram.Telemetry.emit([:updates, :shutdown], %{bot: bot, method: :polling})
   end
 
   def handle_cast({:fetch, :update_id} = m, state), do: handle_info(m, state)
 
-  def handle_info(:timeout, state), do: handle_info({:fetch, :update_id}, state)
-
-  def handle_info({:fetch, :update_id}, {bot, token, uid, opts} = state) do
+  def handle_info({:fetch, :update_id}, {bot, token, uid, opts, timer} = state) do
     start_meta = %{bot: bot}
     start_time = ExGram.Telemetry.start(:polling, start_meta)
 
@@ -79,7 +84,7 @@ defmodule ExGram.Updates.Polling do
 
           ExGram.Telemetry.stop(:polling, start_time, %{bot: bot, updates_count: length(updates)})
 
-          {:noreply, {bot, token, nid, opts}, polling_timeout(opts)}
+          {:noreply, later({bot, token, nid, opts, timer}, polling_timeout(opts))}
 
         {:error, %ExGram.Error{code: @authentication_code} = error} ->
           ExGram.Telemetry.stop(:polling, start_time, %{bot: bot, updates_count: 0})
@@ -87,7 +92,7 @@ defmodule ExGram.Updates.Polling do
 
         {:error, %ExGram.Error{} = error} ->
           ExGram.Telemetry.stop(:polling, start_time, %{bot: bot, updates_count: 0})
-          {:noreply, state, retry_delay(error, opts)}
+          {:noreply, later(state, retry_delay(error, opts))}
       end
     rescue
       e ->
@@ -100,10 +105,10 @@ defmodule ExGram.Updates.Polling do
     end
   end
 
-  def handle_info(unknown_message, {_bot, _token, _uid, opts} = state) do
+  def handle_info(unknown_message, state) do
     Logger.debug("Polling updates received an unknown message #{inspect(unknown_message)}")
 
-    {:noreply, state, polling_timeout(opts)}
+    {:noreply, state}
   end
 
   @default_opts [limit: 100, timeout: 50]
@@ -123,6 +128,15 @@ defmodule ExGram.Updates.Polling do
         Logger.error("[ExGram] Error fetching updates: #{Exception.message(e)}")
         {:error, e}
     end
+  end
+
+  # Waits run on an explicit timer, not the GenServer timeout: system messages such as
+  # :sys.get_state/1 restart a callback timeout in full, and any other message used to
+  # re-arm it at the polling interval. A pending timer here is untouched by both.
+  defp later({_bot, _token, _uid, _opts, timer} = state, delay) do
+    if timer, do: Process.cancel_timer(timer)
+    ref = Process.send_after(self(), {:fetch, :update_id}, delay)
+    put_elem(state, 4, ref)
   end
 
   # A rate limit with a wait hint waits that hint, clamped to what this worker can wait out: a

@@ -1,4 +1,25 @@
 if Code.ensure_loaded?(Tesla) do
+  defmodule ExGram.Adapter.Tesla.WireBody do
+    @moduledoc false
+
+    # Stamps the still-encoded response body onto the env before the JSON
+    # middleware decodes it, so the adapter can tell a zero-byte body from a
+    # decoded JSON scalar such as "" or null, which decode to "" and nil.
+    @behaviour Tesla.Middleware
+
+    @impl Tesla.Middleware
+    def call(env, next, _opts) do
+      case Tesla.run(env, next) do
+        {:ok, %Tesla.Env{} = resp_env} ->
+          private = Map.put(resp_env.private, :wire_body, resp_env.body)
+          {:ok, %{resp_env | private: private}}
+
+        other ->
+          other
+      end
+    end
+  end
+
   defmodule ExGram.Adapter.Tesla do
     @moduledoc """
     HTTP adapter that uses [Tesla](https://hexdocs.pm/tesla) for Telegram Bot API requests.
@@ -26,7 +47,8 @@ if Code.ensure_loaded?(Tesla) do
         {
           JSON,
           decode: &__MODULE__.custom_decode/1, encode: &__MODULE__.custom_encode/1
-        }
+        },
+        __MODULE__.WireBody
       ]
     end
 
@@ -53,14 +75,18 @@ if Code.ensure_loaded?(Tesla) do
     # The JSON middleware skips an empty body instead of decoding it, so it would
     # reach the classifier as an empty string. Decoding it here gives it the same
     # outcome the Req adapter gives an undecodable body.
-    defp handle_result({:ok, %Tesla.Env{body: body}}) when body in ["", nil] do
-      reason =
-        case ExGram.Encoder.decode("", keys: :atoms) do
-          {:error, reason} -> reason
-          _ -> "empty response body"
-        end
+    defp handle_result({:ok, %Tesla.Env{body: body} = env}) when body in ["", nil] do
+      if decoded_scalar?(env) do
+        {:ok, env}
+      else
+        reason =
+          case ExGram.Encoder.decode("", keys: :atoms) do
+            {:error, reason} -> reason
+            _ -> "empty response body"
+          end
 
-      {:error, decode_error(reason)}
+        {:error, decode_error(reason)}
+      end
     end
 
     # A binary body reaches here when the JSON middleware left it encoded, or when it
@@ -83,6 +109,15 @@ if Code.ensure_loaded?(Tesla) do
     end
 
     defp handle_result(result), do: result
+
+    # "" and nil reach the empty-body clause above both from an empty wire
+    # body, which the JSON middleware skips, and from the JSON scalars "" and
+    # null, which it decodes. WireBody kept the wire body: only the empty wire
+    # body is a decode error, a decoded scalar goes to the classifier.
+    defp decoded_scalar?(env) do
+      wire_body = env.private[:wire_body]
+      wire_body not in ["", nil]
+    end
 
     # The content types the JSON middleware decodes responses for, matched the
     # way the middleware matches them: the header name must be exactly

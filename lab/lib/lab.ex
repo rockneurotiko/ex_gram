@@ -176,11 +176,24 @@ defmodule Lab do
     end
   end
 
-  defp remember(:secretary) do
-    case ExGram.get_updates([timeout: 0, allowed_updates: @updates] ++ as(:secretary)) do
-      {:ok, ups} ->
-        remember_connection(ups)
+  defp remember(:secretary), do: remember_batches(nil)
+
+  # Page through the pending queue before drain/1 forgets it with offset: -1: one
+  # batch holds at most 100 updates, and the business_connection update can sit
+  # past the first batch. ack/2 caches any connection in a batch before it
+  # confirms that batch, so paging only ever confirms updates already scanned.
+  defp remember_batches(offset) do
+    opts = [timeout: 0, limit: 100, allowed_updates: @updates] ++ as(:secretary)
+    opts = if offset, do: Keyword.put(opts, :offset, offset), else: opts
+
+    case ExGram.get_updates(opts) do
+      {:ok, []} ->
         :ok
+
+      {:ok, ups} ->
+        with :ok <- ack(:secretary, ups) do
+          remember_batches(Enum.max(Enum.map(ups, & &1.update_id)) + 1)
+        end
 
       {:error, _} = e ->
         e

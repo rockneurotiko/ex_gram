@@ -723,10 +723,9 @@ defmodule ExGram.TelemetryTest do
 
       ExGram.Test.allow(test_pid, Process.whereis(bot_name))
 
-      ExGram.Test.stub(:get_updates, fn _body ->
-        Process.sleep(:infinity)
-        {:ok, []}
-      end)
+      # The stub answers at once: a fetch blocked in the stub would keep the
+      # worker from processing the stop below, racing the 10 ms first fetch.
+      ExGram.Test.stub(:get_updates, fn _body -> {:ok, []} end)
 
       # Attach telemetry after the :test updates worker is already started
       # to avoid catching its :init event
@@ -749,7 +748,7 @@ defmodule ExGram.TelemetryTest do
       assert meta.bot == bot_name
       assert meta.method == :polling
 
-      Process.exit(polling_pid, :normal)
+      GenServer.stop(polling_pid)
     end
 
     test "emits shutdown event for polling worker", context do
@@ -761,10 +760,9 @@ defmodule ExGram.TelemetryTest do
 
       ExGram.Test.allow(test_pid, Process.whereis(bot_name))
 
-      ExGram.Test.stub(:get_updates, fn _body ->
-        Process.sleep(:infinity)
-        {:ok, []}
-      end)
+      # The stub answers at once: a fetch blocked in the stub would keep the
+      # worker from processing the stop below, racing the 10 ms first fetch.
+      ExGram.Test.stub(:get_updates, fn _body -> {:ok, []} end)
 
       {:ok, polling_pid} =
         Polling.start_link(%{
@@ -776,7 +774,7 @@ defmodule ExGram.TelemetryTest do
 
       ExGram.Test.allow(self(), polling_pid)
 
-      Process.exit(polling_pid, :normal)
+      GenServer.stop(polling_pid)
 
       assert_receive {:telemetry, [:ex_gram, :updates, :shutdown], measurements, meta}, 500
 

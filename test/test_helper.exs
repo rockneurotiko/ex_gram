@@ -15,8 +15,8 @@ end
 
 base_url = Application.get_env(:ex_gram, :base_url)
 
-if !(is_binary(base_url) and String.starts_with?(base_url, "http://127.0.0.1:")) do
-  raise "config/test.exs must set a loopback :ex_gram base_url, got: #{inspect(base_url)}"
+if base_url != "http://127.0.0.1:1" do
+  raise "config/test.exs must set config :ex_gram, base_url: \"http://127.0.0.1:1\", got: #{inspect(base_url)}"
 end
 
 ExUnit.start()
