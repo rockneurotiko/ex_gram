@@ -9,14 +9,16 @@ The ExGram DSL uses a **builder pattern**. DSL functions **build up** a list of 
 ### How It Works
 
 ```elixir
-def handle({:command, "start", _msg}, context) do
+def handle({:command, :start, _msg}, context) do
   context
-  |> answer("Welcome!")           # Action 1: queued
-  |> answer("Here's a menu:")     # Action 2: queued
-  |> answer_photo(photo_id)       # Action 3: queued
+  |> answer("Welcome!")                         # Action 1: queued
+  |> answer("Here's a menu:")                   # Action 2: queued
+  |> answer_document({:file, "/tmp/menu.pdf"})  # Action 3: queued
 end
 # After handler returns, ExGram executes: action 1 → action 2 → action 3
 ```
+
+`start` is declared with `command("start", ...)` in these examples, so it arrives as the atom `:start`. A command you did not declare arrives as a string with the name as typed, so `/hello` arrives as `{:command, "hello", msg}`.
 
 **Key points:**
 - DSL functions **build** actions, they don't execute immediately
@@ -31,10 +33,10 @@ end
 This won't work as expected, Elixir it's immutable, so the updated context need to be passed to the next actions all the way to the end.
 
 ```elixir
-def handle({:command, "start", _msg}, context) do
+def handle({:command, :start, _msg}, context) do
   answer(context, "Welcome!") # ❌ This will never be sent!!
   answer(context, "Here's a menu:") # ❌ This will never be sent!!
-  answer_photo(context, photo_id)
+  answer_document(context, {:file, "/tmp/menu.pdf"})
 end
 ```
 
@@ -45,14 +47,14 @@ There are two common got-chas.
 The first one is, queueing actions, but not returning the context, this will make the actions to not be executed at all.
 
 ```elixir
-def handle({:command, "start", msg}, context) do
+def handle({:command, :start, msg}, context) do
   answer(context, "Welcome!") # ❌ This will never be sent!!
 
   MyBot.update_user_stats(extract_user(msg))
 end
 
 # Correct:
-def handle({:command, "start", msg}, context) do
+def handle({:command, :start, msg}, context) do
   MyBot.update_user_stats(extract_user(msg))
 
   answer(context, "Welcome!")
@@ -62,17 +64,17 @@ end
 The second common mistake is the order if you mix DSL and non DSL:
 
 ```elixir
-def handle({:command, "start", msg}, context) do
+def handle({:command, :start, msg}, context) do
   context = answer(context, "Welcome!")
 
   # ❌ This will be sent BEFORE the "Welcome!" message, because the DSL actions are enqueued and executed AFTER the handle/2 method
-  ExGram.send_photo(extract_chat_id(msg), photo_id, bot: context.name) 
+  ExGram.send_photo(extract_id(msg), photo_id, bot: context.name) 
   
   context
 end
 
 # Correct:
-def handle({:command, "start", msg}, context) do
+def handle({:command, :start, msg}, context) do
   chat_id = extract_id(msg) 
   # Using on_result allow you to do actions after the previous action
   context 
@@ -158,8 +160,11 @@ For now only `answer_document` has a DSL method, we'll add more DSL for sending 
 
 ```elixir
 # Documents
-answer_document(context, {:file, "/path/to/document.txt"}, opts \\ [])
+answer_document(context, {:file, "/path/to/document.txt"}, caption: "The report")
 ```
+
+The DSL takes a file id or `{:file, path}`: pass `{:file_content, content, filename}` to the
+low-level `ExGram.send_document/3`, because the `answer_document` functions reject it.
 
 ## Keyboards
 
@@ -312,18 +317,18 @@ Always respond to callback queries to remove the loading indicator:
 
 ```elixir
 # Simple acknowledgment
-def handle({:callback_query, %{data: "click"}}, context) do
-  answer_callback(context, "Button clicked!")
+def handle({:callback_query, %{data: "click"} = query}, context) do
+  answer_callback(context, query)
 end
 
 # Show alert (popup)
-def handle({:callback_query, %{data: "alert"}}, context) do
-  answer_callback(context, "This is an alert!", show_alert: true)
+def handle({:callback_query, %{data: "alert"} = query}, context) do
+  answer_callback(context, query, text: "This is an alert!", show_alert: true)
 end
 
 # Silent acknowledgment
-def handle({:callback_query, _}, context) do
-  answer_callback(context)
+def handle({:callback_query, query}, context) do
+  answer_callback(context, query)
 end
 ```
 
@@ -335,19 +340,20 @@ Respond to inline queries (`@yourbot search term`):
 
 ```elixir
 def handle({:inline_query, %{query: query}}, context) do
-  results = search_results(query)
-  |> Enum.map(fn result ->
-    %{
-      type: "article",
-      id: result.id,
-      title: result.title,
-      description: result.description,
-      input_message_content: %{
-        message_text: result.content
+  results =
+    search_results(query)
+    |> Enum.map(fn result ->
+      %ExGram.Model.InlineQueryResultArticle{
+        type: "article",
+        id: result.id,
+        title: result.title,
+        description: result.description,
+        input_message_content: %ExGram.Model.InputTextMessageContent{
+          message_text: result.content
+        }
       }
-    }
-  end)
-  
+    end)
+
   answer_inline_query(context, results, cache_time: 300)
 end
 ```
@@ -356,51 +362,52 @@ See [Telegram InlineQueryResult docs](https://core.telegram.org/bots/api#inlineq
 
 ## Editing Messages
 
-### `edit/2-4`
+### `edit/3-5`
 
 Edit a previous message:
 
 ```elixir
 # In callback query handler - edits the message with the button
-def handle({:callback_query, %{data: "refresh"}}, context) do
+def handle({:callback_query, %{data: "refresh"} = query}, context) do
   context
-  |> answer_callback("Refreshing...")
-  |> edit("Updated content at #{DateTime.utc_now()}")
+  |> answer_callback(query, text: "Refreshing...")
+  |> edit(:inline, "Updated content at #{DateTime.utc_now()}")
 end
 
 # Edit with new markup
-def handle({:callback_query, %{data: "next_page"}}, context) do
+def handle({:callback_query, %{data: "next_page"} = query}, context) do
   new_markup = create_inline([[%{text: "Back", callback_data: "prev_page"}]])
   
   context
-  |> answer_callback()
-  |> edit("Page 2", reply_markup: new_markup)
+  |> answer_callback(query)
+  |> edit(:inline, "Page 2", reply_markup: new_markup)
 end
 ```
 
-### `edit_inline/2-4`
+### `edit/5`
 
 Edit inline query result messages:
 
 ```elixir
-edit_inline(context, "Updated inline result")
+# query is the callback query, not the inline query
+edit(context, :inline, query, "Updated inline result", [])
 ```
 
-### `edit_markup/2`
+### `edit/3`
 
 Update only the inline keyboard:
 
 ```elixir
-def handle({:callback_query, %{data: "toggle"}}, context) do
-  new_markup = keyboard do
+def handle({:callback_query, %{data: "toggle"} = query}, context) do
+  new_markup = keyboard :inline do
     row do
       button "Toggled!", callback_data: "toggle"
     end
   end
   
   context
-  |> answer_callback()
-  |> edit_markup(new_markup)
+  |> answer_callback(query)
+  |> edit(:markup, reply_markup: new_markup)
 end
 ```
 
@@ -412,16 +419,16 @@ Delete messages:
 
 ```elixir
 # Delete the message that triggered the update
-def handle({:callback_query, %{data: "delete"}}, context) do
+def handle({:callback_query, %{data: "delete"} = query}, context) do
   context
-  |> answer_callback("Deleting...")
+  |> answer_callback(query, text: "Deleting...")
   |> delete()
 end
 
 # Delete specific message
-def handle({:command, "cleanup", _}, context) do
-  chat_id = extract_id(context)
-  message_id = "some_message_id"
+def handle({:command, "cleanup", _msg}, context) do
+  chat_id = extract_id(context.update)
+  message_id = 321
   msg = %{chat_id: chat_id, message_id: message_id}
   delete(context, msg)
 end
@@ -436,13 +443,13 @@ The callback receives two parameters:
 - name: The bot's name
 
 ```elixir
-def handle({:command, "pin", _}, context) do
+def handle({:command, "pin", msg}, context) do
   context
   |> answer("Important announcement!")
   |> on_result(fn 
     {:ok, %{message_id: msg_id}}, name ->
       # Pin the message we just sent
-      ExGram.pin_chat_message(extract_id(context), msg_id, bot: name)
+      ExGram.pin_chat_message(extract_id(msg), msg_id, bot: name)
       
     error, _name -> 
       error
@@ -467,9 +474,10 @@ end
 
 **Note:** `on_result/2` receives the result of the previous action. What you return will be treated as the new result of that action. 
 
-## Context Helper Functions
+## Update and Message Helper Functions
 
-ExGram provides helper functions to extract information from the context:
+ExGram provides helper functions to extract information from the update, or from the
+message it carries:
 
 ### `extract_id/1`
 
@@ -478,7 +486,7 @@ Get the origin id from the update, if it's a chat, will be the chat id, if it's 
 Used to know who to answer.
 
 ```elixir
-chat_id = extract_id(context)
+chat_id = extract_id(msg)
 ```
 
 ### `extract_user/1`
@@ -486,7 +494,7 @@ chat_id = extract_id(context)
 Get the user who triggered the update:
 
 ```elixir
-%{id: user_id, username: username} = extract_user(context)
+{:ok, %{id: user_id, username: username}} = extract_user(msg)
 ```
 
 ### `extract_chat/1`
@@ -494,7 +502,7 @@ Get the user who triggered the update:
 Get the chat where the update occurred:
 
 ```elixir
-chat = extract_chat(context)
+{:ok, chat} = extract_chat(msg)
 ```
 
 ### `extract_message_id/1`
@@ -502,7 +510,7 @@ chat = extract_chat(context)
 Get the message ID:
 
 ```elixir
-message_id = extract_message_id(context)
+message_id = extract_message_id(msg)
 ```
 
 ### `extract_callback_id/1`
@@ -510,7 +518,7 @@ message_id = extract_message_id(context)
 Get callback query ID
 
 ```elixir
-callback_id = extract_callback_id(context)
+callback_id = extract_callback_id(query)
 ```
 
 ### `extract_update_type/1`
@@ -519,9 +527,9 @@ Get the update type:
 
 ```elixir
 case extract_update_type(update) do
-  :message -> # ...
-  :callback_query -> # ...
-  :inline_query -> # ...
+  {:ok, :message} -> # ...
+  {:ok, :callback_query} -> # ...
+  {:ok, :inline_query} -> # ...
 end
 ```
 
@@ -531,17 +539,17 @@ Get the message type:
 
 ```elixir
 case extract_message_type(message) do
-  :text -> # ...
-  :photo -> # ...
-  :document -> # ...
+  {:ok, :text} -> # ...
+  {:ok, :photo} -> # ...
+  {:ok, :document} -> # ...
 end
 ```
 
 ### Other Helpers
 
 ```elixir
-extract_response_id(context)      # Get response ID for editing
-extract_inline_id_params(context) # Get inline message params
+extract_response_id(update)      # Get response ID for editing
+extract_inline_id_params(query)  # Get inline message params
 ```
 
 ## Complete Example
@@ -558,8 +566,8 @@ defmodule MyBot.Bot do
   command("menu", description: "Show menu")
   command("info", description: "Information")
 
-  def handle({:command, :start, _}, context) do
-    user = extract_user(context)
+  def handle({:command, :start, msg}, context) do
+    {:ok, user} = extract_user(msg)
     
     context
     |> answer("Welcome, #{user.first_name}!")
@@ -582,18 +590,18 @@ defmodule MyBot.Bot do
     answer(context, "Main Menu:", reply_markup: markup)
   end
 
-  def handle({:callback_query, %{data: "stats"}}, context) do
-    user = extract_user(context)
+  def handle({:callback_query, %{data: "stats"} = query}, context) do
+    {:ok, user} = extract_user(query)
     stats = get_user_stats(user.id)
     
     context
-    |> answer_callback()
-    |> edit("📊 Your Stats:\n\nMessages: #{stats.messages}\nCommands: #{stats.commands}")
+    |> answer_callback(query)
+    |> edit(:inline, "📊 Your Stats:\n\nMessages: #{stats.messages}\nCommands: #{stats.commands}")
   end
 
-  def handle({:callback_query, %{data: "close"}}, context) do
+  def handle({:callback_query, %{data: "close"} = query}, context) do
     context
-    |> answer_callback("Closing menu")
+    |> answer_callback(query, text: "Closing menu")
     |> delete()
   end
 

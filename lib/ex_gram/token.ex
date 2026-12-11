@@ -33,15 +33,23 @@ defmodule ExGram.Token do
   """
   @spec fetch(keyword) :: String.t() | nil
   def fetch(ops \\ []) when is_list(ops) do
-    case {Keyword.get(ops, :token), Keyword.get(ops, :bot)} do
+    # A blank token counts as absent, so it falls through to the bot or config token
+    # exactly as a nil token would instead of raising on the match below.
+    token =
+      case Keyword.get(ops, :token) do
+        token when is_binary(token) -> if String.trim(token) == "", do: nil, else: token
+        token -> token
+      end
+
+    case {token, Keyword.get(ops, :bot)} do
       {nil, nil} ->
         ExGram.Config.get(:ex_gram, :token)
 
-      {token, nil} ->
-        token
-
       {nil, bot} ->
         fetch_registry_token(bot, ops)
+
+      {token, _bot} ->
+        token
     end
   end
 

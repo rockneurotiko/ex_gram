@@ -38,6 +38,8 @@ defmodule ExGram.Dispatcher do
   alias ExGram.Model
   alias OpentelemetryExGram.Propagator
 
+  require Logger
+
   @type init_opts() :: [
           setup_commands: boolean(),
           handler_mode: :sync | :async | nil,
@@ -240,12 +242,12 @@ defmodule ExGram.Dispatcher do
       cnt = %{default_context(state) | update: update}
       cnt = apply_middlewares(cnt)
 
-      if !(cnt.halted || cnt.middleware_halted) do
+      if !halted?(cnt) do
         info = extract_info(cnt)
         call_handler(info, cnt, state)
       end
 
-      stop_meta = %{bot: state.name, context: cnt, halted: cnt.halted || cnt.middleware_halted}
+      stop_meta = %{bot: state.name, context: cnt, halted: halted?(cnt)}
       ExGram.Telemetry.stop(:update, start_time, stop_meta)
     rescue
       e ->
@@ -265,7 +267,7 @@ defmodule ExGram.Dispatcher do
 
     cnt = build_context_with_middlewares(state, bot_message, %{from: from})
 
-    if cnt.halted do
+    if halted?(cnt) do
       {:reply, :halted, state}
     else
       response = call_handler(bot_message, cnt, state)
@@ -278,7 +280,7 @@ defmodule ExGram.Dispatcher do
 
     cnt = build_context_with_middlewares(state, message, %{from: from})
 
-    if cnt.halted do
+    if halted?(cnt) do
       {:reply, :halted, state}
     else
       response = call_handler(message, cnt, state)
@@ -297,7 +299,7 @@ defmodule ExGram.Dispatcher do
     message = {:cast, msg}
     cnt = build_context_with_middlewares(state, message)
 
-    if !cnt.halted do
+    if !halted?(cnt) do
       call_handler(message, cnt, state)
     end
 
@@ -310,12 +312,17 @@ defmodule ExGram.Dispatcher do
     cnt = %{default_context(state) | message: message}
     cnt = apply_middlewares(cnt)
 
-    if !cnt.halted do
+    if !halted?(cnt) do
       call_handler(message, cnt, state)
     end
 
     {:noreply, state}
   end
+
+  # A middleware can stop the pipeline by setting `halted` itself or by calling
+  # `ExGram.Middleware.halt/1`, which sets `middleware_halted`. Every entry point asks this,
+  # so a halted request behaves the same however it arrived.
+  defp halted?(%Cnt{} = cnt), do: cnt.halted || cnt.middleware_halted
 
   @spec default_context(t()) :: Cnt.t()
   defp default_context(%__MODULE__{
@@ -433,12 +440,7 @@ defmodule ExGram.Dispatcher do
       try do
         result = fun.(%{cnt | middlewares: rest}, opts)
 
-        stop_meta = %{
-          bot: cnt.name,
-          middleware: fun,
-          context: result,
-          halted: result.halted || result.middleware_halted
-        }
+        stop_meta = %{bot: cnt.name, middleware: fun, context: result, halted: halted?(result)}
 
         ExGram.Telemetry.stop(:middleware, start_time, stop_meta)
         result
@@ -464,12 +466,7 @@ defmodule ExGram.Dispatcher do
         init_opts = module.init(opts)
         result = module.call(%{cnt | middlewares: rest}, init_opts)
 
-        stop_meta = %{
-          bot: cnt.name,
-          middleware: module,
-          context: result,
-          halted: result.halted || result.middleware_halted
-        }
+        stop_meta = %{bot: cnt.name, middleware: module, context: result, halted: halted?(result)}
 
         ExGram.Telemetry.stop(:middleware, start_time, stop_meta)
         result
@@ -513,10 +510,25 @@ defmodule ExGram.Dispatcher do
 
       case result do
         %Cnt{} = cnt ->
-          %Cnt{responses: responses} = ExGram.Dsl.send_answers(cnt)
-          handle_responses(responses, state)
+          # Checked before send_answers/1, which sets halted itself once answers are sent:
+          # a handler halt with nothing sent reads as :halted, as a middleware halt does.
+          if halted?(cnt) and cnt.responses == [] do
+            :halted
+          else
+            %Cnt{responses: responses} = ExGram.Dsl.send_answers(cnt)
+            handle_responses(responses, state)
+          end
+
+        # The default handle/2 returns this when no pattern matched, so it is the ordinary path.
+        %ExGram.Error{code: :not_handled} ->
+          :noop
 
         _ ->
+          Logger.warning(
+            "Handler #{inspect(module)}.#{method}/2 returned #{describe_return(result)} instead of a context, " <>
+              "so any answers it queued were discarded"
+          )
+
           :noop
       end
     rescue
@@ -529,6 +541,23 @@ defmodule ExGram.Dispatcher do
         :erlang.raise(kind, reason, __STACKTRACE__)
     end
   end
+
+  # The returned value can be large or hold user data, so the warning names its shape only.
+  # Only these names are echoed: any other atom may have been built from input by the handler.
+  @named_atoms [:ok, :error, :noop, nil, true, false]
+
+  defp describe_return(value) when value in @named_atoms, do: inspect(value)
+  defp describe_return(value) when is_atom(value), do: "an atom"
+
+  defp describe_return(value) when is_tuple(value) and elem(value, 0) in @named_atoms,
+    do: "a tuple starting with #{inspect(elem(value, 0))}"
+
+  defp describe_return(value) when is_tuple(value), do: "a tuple"
+  defp describe_return(value) when is_map(value), do: "a map"
+  defp describe_return(value) when is_list(value), do: "a list"
+  defp describe_return(value) when is_binary(value), do: "a string"
+  defp describe_return(value) when is_number(value), do: "a number"
+  defp describe_return(_value), do: "a value that is not a context"
 
   defp handle_responses([], _state), do: []
 

@@ -2,8 +2,81 @@
 
 ## Unreleased
 - Upload the files of `InputSticker` parameters: `createNewStickerSet`, `addStickerToSet` and `replaceStickerInSet`
-  now accept `{:file, path}` and `{:file_content, content, filename}` in the `sticker` field, as the model documents,
-  instead of failing to encode the tuple.
+  now accept `{:file, path}` and `{:file_content, content, filename}` in the `sticker` field, as the model documents, instead of failing to encode the tuple.
+
+- Every generated method spec labels the trailing keyword argument `opts`, in the safe variant as well
+  as the bang variant. Before, the safe variant called it `options` and the bang variant `ops`, so
+  `send_poll/4` documented both its answer options and the keyword list as `options`. A mandatory
+  parameter keeps the name the Bot API gives it.
+- The Req and Tesla adapters classify a response through the single
+  `ExGram.Adapter.response/1` instead of a copy each. A body the Req adapter cannot decode is
+  `:invalid_response_body` instead of a transport failure, a Req transport failure now reads
+  `transport error: ...` instead of `Request failed with exception: ...`, and a Tesla return in
+  neither `{:ok, _}` nor `{:error, _}` shape is `:invalid_adapter_response` instead of a
+  `FunctionClauseError`.
+- The Tesla adapter reports an undecodable or empty response body as `:invalid_response_body`,
+  matching the Req adapter, instead of passing the raw body on for classification.
+- Errors name the parameter instead of its position when a mandatory argument has the wrong type, and
+  every API error records the method that produced it in `metadata.method`, so a failure can be
+  attributed without instrumenting the call.
+- Missing-token and parameter errors now carry the bot in `metadata` alongside the called method, and
+  a blank token is rejected instead of producing a tokenless request.
+- `ExGram.Error` gains `retry_after`, taken from the Bot API response parameters (including
+  string-keyed `parameters`), and `ExGram.Error.from_api_response/1` is the single constructor for
+  API errors, accepting string-keyed bodies and returning `:invalid_api_response` instead of raising.
+  `code`, `message` and `metadata` keep their current values.
+- The default `handle_error/1` logs at error level and returns the error, so a handler whose send fails
+  is no longer silent. The not-handled sentinel is not logged.
+- Bots can override `start_link/1` and `child_spec/1`, and the default `handle_error/1` log line is
+  now bounded.
+- Calling `ExGram.Dsl.edit/3`, `edit/4` or `edit/5` with an unknown edit kind raises
+  `%ExGram.Error{code: :invalid_dsl_args}` naming the argument, instead of a bare string or a
+  `FunctionClauseError`, so a caller can rescue the library's own error type.
+  `extract_inline_id_params/1` raises the same error when the target carries no
+  message or inline id.
+- `ExGram.Dsl.extract_response_id/1` returns `:error` for a shape that carries no id instead of
+  raising `FunctionClauseError`.
+- Polling waits `retry_after` when the Bot API rate limits a request, clamped between the polling
+  interval and one hour by default (`max_retry_delay:`, 3,600,000 ms, configurable per bot along
+  with `polling_timeout:` and `error_polling_timeout:`), falls back to a five second
+  wait when the hint is missing or the request fails another way, logs each failed fetch by its
+  error message alone, and stops the updates worker with
+  `{:shutdown, {:authentication_failed, code}}` on a rejected token instead of retrying forever.
+  A `max_retry_delay` below `polling_timeout` raises at startup.
+- `ExGram.Adapter.resolve/1` picks the adapter in one place: the call's `adapter:` option, then
+  `config :ex_gram, adapter:`, then `ExGram.Adapter.Req` when Req is loaded, then `ExGram.Adapter.Tesla`.
+  A bot refuses to start with `%ExGram.Error{code: :no_adapter}` when none of them can be used, and that
+  error now says why each built-in adapter is unavailable. An adapter that is not a loaded module
+  exporting `request/4` is rejected with `:invalid_adapter` instead of failing with an undefined
+  function on the first send, and `adapter: false` is rejected as `:invalid_adapter` instead of being
+  ignored.
+- A bot resolves its token from the `token:` option and then from `config :ex_gram, token:`. `nil`, an
+  empty or whitespace-only string and any value that is not a string count as absent, and
+  startup returns `%ExGram.Error{code: :missing_token}` naming both sources, instead of
+  registering a bot that never receives anything.
+- The demo modules under `lib/examples/` are no longer compiled or shipped.
+- A handler that returns anything other than the context now logs a warning naming the handler and the
+  shape of the returned value, without echoing the value itself, instead of discarding its queued answers
+  silently. The not-handled sentinel is still not warned about, and the dispatcher's return value is
+  unchanged.
+- `ExGram.Middleware.halt/1` and the `halted` field stop the handler on every entry point: updates,
+  casts, infos, `ExGram.Bot.message/2` and any other direct call to a bot's dispatcher. Before, only the
+  update path checked `middleware_halted`, so the same middleware stopped a handler for an update and let
+  it run for the others. A halted request sends none of the queued answers, including the ones queued
+  before the halt, which the cast, info and message paths used to send once the handler returned, and
+  any a handler itself queued before halting. On
+  `ExGram.Bot.message/2` and on a direct call to the dispatcher a middleware halt returns
+  `:halted` instead of the handler's list of sent answers, and in `:sync` mode a handler
+  that halts before sending anything does too, while an update (`{:update, _}`) keeps
+  replying `:ok`.
+- Fixed the middleware examples and docs: examples that queued an answer and halted without sending it
+  now send it, the tuple form of `middleware/2` declarations is corrected, and the docs state that
+  `halted` and `middleware_halted` both stop the chain and the handler and that queued answers need
+  `send_answers/1` first.
+- Lab: owner checks fail closed without `LAB_OWNER_ID`, evidence failures exit non-zero, `lab bot` no
+  longer deletes the webhook, and ambiguous ack failures no longer drop a held reply.
+- CI: the generation check runs on the Python standard library only and installs nothing, and
+  stale Travis and docs artifacts are removed.
 
 ## [0.72.0]
 - Update the Bot API models. The new method `setMySettings` changes the bot settings that used to be

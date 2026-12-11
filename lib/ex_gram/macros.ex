@@ -123,7 +123,7 @@ defmodule ExGram.Macros do
     ephemeral_legacy_translation =
       if :ephemeral_message_parameters in opt_par do
         quote do
-          options = translate_ephemeral_legacy_options(options)
+          opts = translate_ephemeral_legacy_options(opts)
         end
       end
 
@@ -142,17 +142,19 @@ defmodule ExGram.Macros do
 
       #{Enum.map_join(unquote(params_descriptions), "\n", fn {k, v} -> "- `#{k}`: #{v}" end)}
       """
-      @spec unquote(fname)(unquote_splicing(types_mand_spec), options :: unquote(types_opt_spec)) ::
+      # The trailing keyword argument is always labelled `opts`, so it never shares a name with
+      # a mandatory parameter such as sendPoll's `options`.
+      @spec unquote(fname)(unquote_splicing(types_mand_spec), opts :: unquote(types_opt_spec)) ::
               {:ok, unquote(returned_type_spec)}
               | {:error, ExGram.Error.t()}
-      def unquote(fname)(unquote_splicing(mandatory_parameters), options \\ []) do
+      def unquote(fname)(unquote_splicing(mandatory_parameters), opts \\ []) do
         name = unquote(name)
         verb = unquote(verb)
         mandatory_body = unquote(mandatory_body)
         file_parameters = unquote(file_parameters)
         returned = unquote(returned)
         unquote(ephemeral_legacy_translation)
-        method_ops = Keyword.take(options, unquote(opt_par))
+        method_ops = Keyword.take(opts, unquote(opt_par))
         mandatory_types = unquote(types_mand_value)
         optional_types = unquote(opt_par_types)
 
@@ -162,7 +164,7 @@ defmodule ExGram.Macros do
           mandatory_body,
           file_parameters,
           returned,
-          options,
+          opts,
           method_ops,
           mandatory_types,
           optional_types
@@ -179,10 +181,10 @@ defmodule ExGram.Macros do
       """
       @spec unquote(fname_exception)(
               unquote_splicing(types_mand_spec),
-              ops :: unquote(types_opt_spec)
+              opts :: unquote(types_opt_spec)
             ) :: unquote(returned_type_spec)
-      def unquote(fname_exception)(unquote_splicing(mandatory_parameters), ops \\ []) do
-        case unquote(fname)(unquote_splicing(mandatory_parameters), ops) do
+      def unquote(fname_exception)(unquote_splicing(mandatory_parameters), opts \\ []) do
+        case unquote(fname)(unquote_splicing(mandatory_parameters), opts) do
           {:ok, result} -> result
           {:error, error} -> raise error
         end

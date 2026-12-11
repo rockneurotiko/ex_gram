@@ -9,12 +9,7 @@ defmodule ExGram.Macros.Executer do
 
   # credo:disable-for-next-line
   def execute_method(name, verb, body, file_parameters, returned_type, ops, method_ops, mandatory_types, optional_types) do
-    adapter =
-      Keyword.get_lazy(ops, :adapter, fn ->
-        ExGram.Config.get(:ex_gram, :adapter, ExGram.Adapter.Tesla)
-      end)
-
-    token = ExGram.Token.fetch(ops)
+    token = ops |> ExGram.Token.fetch() |> normalize_token()
 
     debug = Keyword.get(ops, :debug, false)
 
@@ -23,9 +18,10 @@ defmodule ExGram.Macros.Executer do
         ExGram.Config.get(:ex_gram, :check_params, true)
       end)
 
-    with {:token, token} when is_binary(token) <- {:token, token},
+    with {:adapter, {:ok, adapter}} <- {:adapter, ExGram.Adapter.resolve(ops)},
+         {:token, token} when is_binary(token) <- {:token, token},
          {:params, :ok} <-
-           {:params, check_params(check_params?, mandatory_types, method_ops, optional_types)} do
+           {:params, check_params(check_params?, mandatory_types, body, method_ops, optional_types)} do
       path = build_path(token, name)
 
       body =
@@ -49,14 +45,13 @@ defmodule ExGram.Macros.Executer do
       start_time = ExGram.Telemetry.start(:request, meta)
 
       try do
-        result =
+        case_result =
           case adapter.request(verb, path, body, adapter_opts) do
-            {:ok, body} ->
-              process_result(body, returned_type)
-
-            {:error, error} ->
-              {:error, error}
+            {:ok, body} -> process_result(body, returned_type)
+            {:error, error} -> {:error, error}
           end
+
+        result = with_method(case_result, name, meta.bot)
 
         ExGram.Telemetry.stop(:request, start_time, Map.put(meta, :result, result))
         result
@@ -70,19 +65,32 @@ defmodule ExGram.Macros.Executer do
           :erlang.raise(kind, reason, __STACKTRACE__)
       end
     else
+      {:adapter, {:error, error}} ->
+        with_method({:error, error}, name, Keyword.get(ops, :bot))
+
       {:token, _} ->
         message =
           ~s(No token available in the request, make sure you have the token setup on the config or you used the parameter "token" or "bot" correctly)
 
-        {:error,
-         %ExGram.Error{
-           message: message
-         }}
+        with_method(
+          {:error, %ExGram.Error{code: :missing_token, message: message}},
+          name,
+          Keyword.get(ops, :bot)
+        )
 
       {:params, {:error, msg}} ->
-        {:error, %ExGram.Error{message: msg}}
+        with_method({:error, %ExGram.Error{message: msg}}, name, Keyword.get(ops, :bot))
     end
   end
+
+  # An empty or whitespace-only token would build a tokenless request path, so it
+  # counts as absent and takes the missing-token branch instead. A token with
+  # surrounding whitespace but real content is left untouched.
+  defp normalize_token(token) when is_binary(token) do
+    if String.trim(token) == "", do: nil, else: token
+  end
+
+  defp normalize_token(token), do: token
 
   defp build_path(token, name) do
     token_part = "/bot#{token}"
@@ -256,6 +264,15 @@ defmodule ExGram.Macros.Executer do
     ExGram.Cast.cast(result, type)
   end
 
+  # Errors keep the metadata their source built (wrong parameters reported by the Bot API,
+  # for example) and gain the method and the bot that produced them.
+  defp with_method({:error, %ExGram.Error{metadata: metadata} = error}, name, bot) do
+    base = if is_map(metadata) or is_nil(metadata), do: metadata || %{}, else: %{raw: metadata}
+    {:error, %{error | metadata: Map.merge(base, %{method: name, bot: bot})}}
+  end
+
+  defp with_method(result, _name, _bot), do: result
+
   defp create_multipart(body, []), do: body
 
   defp create_multipart(body, fileparts) do
@@ -288,10 +305,13 @@ defmodule ExGram.Macros.Executer do
     ArgumentError -> :error
   end
 
-  defp check_params(false, _mandatory, _optional, _optional_types), do: :ok
+  defp check_params(false, _mandatory, _mandatory_body, _optional, _optional_types), do: :ok
 
-  defp check_params(true, mandatory, optional, optional_types) do
-    mandatory_checks = mandatory |> Checker.check_types() |> mandatory_errors()
+  defp check_params(true, mandatory, mandatory_body, optional, optional_types) do
+    # the parameter types carry the values only, the names come from the mandatory body
+    mandatory_names = Enum.map(mandatory_body, &elem(&1, 0))
+
+    mandatory_checks = mandatory |> Checker.check_types() |> mandatory_errors(mandatory_names)
 
     optional =
       optional
@@ -312,12 +332,12 @@ defmodule ExGram.Macros.Executer do
     end
   end
 
-  defp mandatory_errors(:ok), do: :ok
+  defp mandatory_errors(:ok, _names), do: :ok
 
-  defp mandatory_errors({:error, errors}) do
+  defp mandatory_errors({:error, errors}, names) do
     msg =
       Enum.map_join(errors, ", ", fn {{value, types}, index} ->
-        expected_type_msg(index, types, value)
+        expected_type_msg(Enum.at(names, index), types, value)
       end)
 
     "Mandatory parameter types don't match: #{msg}"

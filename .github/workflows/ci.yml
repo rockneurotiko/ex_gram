@@ -54,6 +54,18 @@ jobs:
         if: ${{ matrix.run_linters }}
         run: mix format --check-formatted
 
+      # After the format check, because the generation check compares whole files: a whitespace
+      # slip in hand-written code would otherwise be reported as a spec difference.
+      - name: Set up Python
+        if: ${{ matrix.run_linters }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Check generated code against the pinned spec
+        if: ${{ matrix.run_linters }}
+        run: python3 extractor.py --check
+
       - name: Run Credo
         if: ${{ matrix.run_linters }}
         run: mix credo

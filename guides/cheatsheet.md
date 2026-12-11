@@ -26,20 +26,26 @@ defmodule MyBot.Bot do
   command("help", description: "Show help")
   
   # Declare regex patterns
-  regex(:email, ~r/\b[\w._%+-]+@[\w.-]+\.[A-Z|a-z]{2,}\b/)
+  regex(~r/\b[\w._%+-]+@[\w.-]+\.[A-Z|a-z]{2,}\b/, :email)
   
   # Add middlewares
   middleware(ExGram.Middleware.IgnoreUsername)
-  middleware(&my_middleware/2)
+  # A function middleware is captured through the module, since a local
+  # capture is expanded before the function exists
+  middleware(&__MODULE__.my_middleware/2)
   
   # Init callback (optional)
-  def init(opts) do
+  def init(_opts) do
     # Setup before receiving updates
     :ok
   end
   
+  def my_middleware(context, _opts) do
+    context  # Return context
+  end
+  
   # Handlers
-  def handle({:command, "start", _}, context) do
+  def handle({:command, :start, _}, context) do
     answer(context, "Hi!")
   end
 end
@@ -58,13 +64,16 @@ children = [
 ## Handler Patterns
 
 ```elixir
-# Commands
-def handle({:command, "start", msg}, context)
+# Commands declared with command/2 arrive with the name as an atom
+def handle({:command, :start, msg}, context)
+
+# A command you did not declare arrives as a string with the name as typed
+def handle({:command, "unknown", msg}, context)
 
 # Text messages
 def handle({:text, text, message}, context)
 
-# Regex patterns (define with: regex(:name, ~r/pattern/))
+# Regex patterns (define with: regex(~r/pattern/, :name))
 def handle({:regex, :email, message}, context)
 
 # Callback queries
@@ -94,17 +103,19 @@ answer(context, "Hello!")
 answer(context, "Hello", parse_mode: "Markdown")
 
 # Media
-answer_photo(context, photo_id_or_file)
 answer_document(context, doc_id_or_file)
-answer_video(context, video_id_or_file)
-answer_audio(context, audio_id_or_file)
-answer_voice(context, voice_id_or_file)
-answer_sticker(context, sticker_id)
-answer_animation(context, animation_id)
+
+# Other media goes through the low-level API and is sent immediately
+ExGram.send_photo(extract_id(context.update), photo_id_or_file, bot: context.name)
+ExGram.send_video(extract_id(context.update), video_id_or_file, bot: context.name)
+ExGram.send_audio(extract_id(context.update), audio_id_or_file, bot: context.name)
+ExGram.send_voice(extract_id(context.update), voice_id_or_file, bot: context.name)
+ExGram.send_sticker(extract_id(context.update), sticker_id, bot: context.name)
+ExGram.send_animation(extract_id(context.update), animation_id, bot: context.name)
 
 # Callback queries
-answer_callback(context, "Done!")
-answer_callback(context, "Alert!", show_alert: true)
+answer_callback(context, query)
+answer_callback(context, query, text: "Done!", show_alert: false)
 
 # Inline queries
 answer_inline_query(context, results)
@@ -115,18 +126,18 @@ answer_inline_query(context, results, cache_time: 300)
 
 ```elixir
 # Edit message
-edit(context, "New text")
-edit(context, "New text", reply_markup: markup)
+edit(context, :inline, "New text")
+edit(context, :inline, "New text", reply_markup: markup)
 
-# Edit inline message
-edit_inline(context, "New text")
+# Edit inline message, query is the callback query, not the inline query
+edit(context, :inline, query, "New text", [])
 
 # Edit only keyboard
-edit_markup(context, new_markup)
+edit(context, :markup, reply_markup: new_markup)
 
 # Delete message
 delete(context)
-delete(context, chat_id, message_id)
+delete(context, msg)
 ```
 
 ## DSL Functions - Chaining
@@ -135,7 +146,7 @@ delete(context, chat_id, message_id)
 # Use result of previous action
 context
 |> answer("Sending photo...")
-|> on_result(fn {:ok, message} ->
+|> on_result(fn {:ok, message}, _name ->
   # Do something with message
   :ok
 end)
@@ -202,25 +213,25 @@ inspect(markup, custom_options: [verbose: true])
 # >
 ```
 
-## Context Extractors
+## Update and Message Extractors
 
 ```elixir
 # Chat/User info
-extract_id(context)           # Chat ID (User ID in private chats and Chat ID in groups)
-extract_user(context)         # User struct
-extract_chat(context)         # Chat struct
+extract_id(msg)             # Chat ID (User ID in private chats and Chat ID in groups)
+extract_user(msg)           # {:ok, user}, or :error
+extract_chat(msg)           # {:ok, chat}, or :error
 
 # Message info
-extract_message_id(context)   # Message id from any message type
-extract_message_type(context) # :text, :photo, :document, etc.
+extract_message_id(msg)     # Message id from any message type
+extract_message_type(msg)   # {:ok, :text}, {:ok, :photo}, etc.
 
 # Query info
-extract_callback_id(context)  # Callback query ID
-extract_inline_id_params(context)  # Inline message params
+extract_callback_id(query)       # Callback query ID
+extract_inline_id_params(query)  # Inline message params
 
 # Update info
-extract_update_type(context)  # :message, :callback_query, etc.
-extract_response_id(context)  # Response ID for editing
+extract_update_type(update)  # {:ok, :message}, {:ok, :callback_query}, etc.
+extract_response_id(update)  # Response ID for editing
 ```
 
 ## Update Types
@@ -283,7 +294,7 @@ ExGram.send_message!(chat_id, "Hello")
 ExGram.get_me()
 ExGram.get_updates()
 ExGram.send_photo(chat_id, photo)
-ExGram.edit_message_text(chat_id, message_id, "New text")
+ExGram.edit_message_text("New text", chat_id: chat_id, message_id: message_id)
 ExGram.delete_message(chat_id, message_id)
 ExGram.pin_chat_message(chat_id, message_id)
 ExGram.get_chat(chat_id)
@@ -293,21 +304,29 @@ ExGram.get_chat_member(chat_id, user_id)
 ## Middleware
 
 ```elixir
-# Function middleware
-middleware(&my_middleware/2)
+defmodule MyBot.Bot do
+  use ExGram.Bot, name: :my_bot
 
-def my_middleware(context, opts) do
-  # Process context
-  context
+  # Function middleware, captured through the module
+  middleware(&__MODULE__.my_middleware/2)
+
+  def my_middleware(context, _opts) do
+    # Process context
+    context
+  end
+
+  # Module middleware
+  middleware(MyMiddleware)
+  middleware(MyMiddleware, timeout: 5_000)
+
+  # Built-in
+  middleware(ExGram.Middleware.IgnoreUsername)
 end
+```
 
-# Module middleware
-middleware(MyMiddleware)
-middleware({MyMiddleware, opts})
+In the context passed to a middleware or a handler:
 
-# Built-in
-middleware(ExGram.Middleware.IgnoreUsername)
-
+```elixir
 # Add information to the extra field in `t:ExGram.Cnt.t/0`
 context |> ExGram.Middleware.add_extra(:key, value)
 context |> ExGram.Middleware.add_extra(%{key1: value1, key2: value2})
@@ -345,7 +364,7 @@ defmodule MyApp.SetupHook do
 end
 
 # Access in handlers via context.extra
-def handle({:command, :status, _}, context) do
+def handle({:command, "status", _}, context) do
   answer(context, "Config: #{inspect(context.extra[:app_config])}")
 end
 ```
@@ -366,25 +385,32 @@ Built-in hooks controlled via startup options:
 ### Multi-step Conversation
 
 ```elixir
-def handle({:command, "order", _}, context) do
+def handle({:command, "order", msg}, context) do
   # Store state somewhere (ETS, Agent, Database)
-  set_user_state(extract_id(context), :awaiting_item)
+  set_user_state(user_id(msg), :awaiting_item)
   answer(context, "What would you like to order?")
 end
 
-def handle({:text, text, _}, context) do
-  case get_user_state(extract_id(context)) do
+def handle({:text, text, msg}, context) do
+  case get_user_state(user_id(msg)) do
     :awaiting_item ->
-      set_user_state(extract_id(context), {:awaiting_quantity, text})
+      set_user_state(user_id(msg), {:awaiting_quantity, text})
       answer(context, "How many?")
     
     {:awaiting_quantity, item} ->
-      clear_user_state(extract_id(context))
+      clear_user_state(user_id(msg))
       answer(context, "Ordered #{text}x #{item}!")
     
     _ ->
       answer(context, "I don't understand")
   end
+end
+
+# extract_id/1 is the chat, which every member of a group shares, so key per-user
+# state on the sender instead:  {:ok, user} = extract_user(msg)
+defp user_id(msg) do
+  {:ok, user} = extract_user(msg)
+  user.id
 end
 ```
 
@@ -395,19 +421,43 @@ defmodule AdminMiddleware do
   use ExGram.Middleware
   
   def call(context, opts) do
-    user_id = ExGram.Dsl.extract_id(context)
-    admin_ids = Keyword.get(opts, :admins, [])
-    
-    if user_id in admin_ids do
-      add_extra(context, :user_id, user_id)
-    else
-      context
-      |> ExGram.Dsl.answer("⛔ Admin only")
-      |> halt()
+    case ExGram.Dsl.extract_user(context.update) do
+      {:ok, user} ->
+        if user.id in Keyword.get(opts, :admins, []) do
+          add_extra(context, :user_id, user.id)
+        else
+          context
+          |> ExGram.Dsl.answer("⛔ Admin only")
+          |> ExGram.Dsl.send_answers()
+          |> halt()
+        end
+
+      # A channel post has no sender, so there is no user to check. Fail closed unless
+      # the chat is explicitly trusted: senderless traffic does not pass by default.
+      :error ->
+        case ExGram.Dsl.extract_chat(context.update) do
+          {:ok, chat} ->
+            if chat.id in Keyword.get(opts, :trusted_chats, []) do
+              context
+            else
+              halt(context)
+            end
+
+          _ ->
+            halt(context)
+        end
     end
   end
 end
 ```
+
+An update with no sender makes `extract_user/1` return `:error`: channel posts
+(`:channel_post`, `:edited_channel_post`) carry no `from`. A middleware sees every update,
+so one that matches `{:ok, user}` raises on them. The example above fails closed for
+senderless updates: it lets one through only when its chat is in the `trusted_chats` opt,
+and halts it otherwise. When the chat is
+enough, key on `extract_id/1` or `extract_chat/1`, which still work, so the user id is
+optional.
 
 ### Pagination
 
@@ -418,11 +468,11 @@ def handle({:command, "list", _}, context) do
   show_page(context, 1)
 end
 
-def handle({:callback_query, %{data: "page:" <> page}}, context) do
+def handle({:callback_query, %{data: "page:" <> page} = query}, context) do
   page_num = String.to_integer(page)
   
   context
-  |> answer_callback()
+  |> answer_callback(query)
   |> show_page(page_num)
 end
 
@@ -437,7 +487,7 @@ defp show_page(context, page) do
     end
   end
   
-  edit(context, format_items(items), reply_markup: markup)
+  edit(context, :inline, format_items(items), reply_markup: markup)
 end
 ```
 
@@ -485,7 +535,7 @@ Logger.debug("Keyboard: #{inspect(markup, custom_options: [verbose: true])}")
 }
 
 # Test handler
-result = MyBot.Bot.handle({:command, "start", ""}, context)
+result = MyBot.Bot.handle({:command, :start, ""}, context)
 assert result.responses != []
 ```
 

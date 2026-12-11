@@ -25,24 +25,46 @@
 
 ### Installation
 
+Create a project with a supervision tree:
+
+```bash
+mix new my_app --sup
+cd my_app
+```
+
 Add to your `mix.exs`:
 
 ```elixir
 def deps do
   [
-    {:ex_gram, "~> 0.71"},
-    {:jason, "~> 1.4"},
-    {:req, "~> 0.5"}  # HTTP adapter
+    {:ex_gram, "~> 0.72"},
+    {:jason, ">= 1.0.0"},
+    {:req, "~> 0.6.1 or ~> 0.7"}  # HTTP adapter
   ]
 end
 ```
 
-Configure the adapter:
+Fetch the dependencies:
+
+```bash
+mix deps.get
+```
+
+Configure the adapter in `config/config.exs`, creating the file if your project does not have one:
 
 ```elixir
 # config/config.exs
+import Config
+
 config :ex_gram, adapter: ExGram.Adapter.Req
+
+# The classic layout: one file per environment, imported when it runs.
+import_config "#{config_env()}.exs"
 ```
+
+That last line is what makes `config/test.exs`, or any other environment file you add,
+take effect. Create the file of every environment that boots the project (`dev.exs`,
+`test.exs`, `prod.exs`), because `Config` raises on an import it cannot read.
 
 Configure the formatter (Optional):
 
@@ -62,32 +84,19 @@ Generate a bot module:
 mix bot.new
 ```
 
-Add to your supervision tree:
+The task writes `lib/my_app/bot.ex` with handlers for `/start` and `/help`. Replace its contents with your own handlers:
 
 ```elixir
-# lib/my_app/application.ex
-def start(_type, _args) do
-  children = [
-    ExGram,
-    {MyApp.Bot, [method: :polling, token: "YOUR_BOT_TOKEN"]}
-  ]
-
-  Supervisor.start_link(children, strategy: :one_for_one)
-end
-```
-
-Implement handlers:
-
-```elixir
+# lib/my_app/bot.ex
 defmodule MyApp.Bot do
-  use ExGram.Bot, name: :my_bot, setup_commands: true
+  use ExGram.Bot, name: :my_app, setup_commands: true
 
   import ExGram.Dsl.Keyboard
 
   command("start")
   command("help", description: "Show help")
-  
-  middleware(ExGram.Middleware.IgnoreUsername)  
+
+  middleware(ExGram.Middleware.IgnoreUsername)
 
   def handle({:command, :start, _}, context) do
     answer(context, "Welcome! I'm your bot.")
@@ -100,7 +109,7 @@ defmodule MyApp.Bot do
     /help - Show this help
     """
 
-    keyboard = 
+    keyboard =
       keyboard :inline do
         row do
           button "Test button", callback_data: "button"
@@ -118,9 +127,35 @@ defmodule MyApp.Bot do
 end
 ```
 
-Run your bot:
+Add `ExGram` and your bot to the `children` list in `lib/my_app/application.ex`:
+
+```elixir
+children = [
+  ExGram,
+  {MyApp.Bot, [method: :polling]}
+]
+```
+
+The bot reads its token from the `:ex_gram, :token` key. `config/config.exs` is committed
+and compiled into every release, so a token written there travels with the source. Set the
+key in `config/runtime.exs` instead: it runs at boot and overrides what the compiled config
+holds.
+
+```elixir
+# config/runtime.exs
+import Config
+
+config :ex_gram, token: System.fetch_env!("BOT_TOKEN")
+```
+
+That file is evaluated for every environment, `test` included, so `BOT_TOKEN` needs a value
+for `mix test` and for CI too or the project cannot boot. Tests that start the bot give it
+`method: :test` and the test adapter, as the [Testing](guides/testing.md) guide shows, so a
+test run does not poll Telegram. Start the bot with the token from
+[@BotFather](https://t.me/botfather) in `BOT_TOKEN`:
 
 ```bash
+export BOT_TOKEN="YOUR_BOT_TOKEN"
 mix run --no-halt
 ```
 
@@ -194,27 +229,30 @@ end)
 ### Extracting Information
 
 ```elixir
-extract_id(context)           # Chat ID
-extract_user(context)         # User
-extract_message_id(context)   # Message ID
-extract_update_type(context)  # Update type
-extract_message_type(context) # Message type
+extract_id(msg)           # Chat ID
+extract_user(msg)         # User
+extract_message_id(msg)       # Message ID
+extract_update_type(update)   # Update type
+extract_message_type(msg) # Message type
 ```
 
 ### Low-Level API
 
-Use ExGram as a library without the framework:
+Use ExGram as a library without the framework. An HTTP adapter is still required: install Req
+or Tesla, or configure your own, as described in the [Installation](guides/installation.md)
+guide. Without one, every call fails.
+
+Every method takes the token itself, so there is no bot process to start:
 
 ```elixir
-# Configure globally
-config :ex_gram, token: "YOUR_TOKEN"
+token = System.fetch_env!("BOT_TOKEN")
 
-ExGram.send_photo(chat_id, {:file, "photo.jpg"})
-ExGram.get_me()
-
-# Or you can pass the token directly
-ExGram.send_message(chat_id, "Hello!", token: "YOUR_TOKEN")
+ExGram.send_photo(chat_id, {:file, "photo.jpg"}, token: token)
+ExGram.get_me(token: token)
 ```
+
+With the token configured as above, a call can leave it out: `ExGram.get_me()` reads the
+`:ex_gram, :token` key.
 
 All methods return `{:ok, result} | {:error, ExGram.Error.t()}` and have bang variants:
 
@@ -267,8 +305,8 @@ See the [Sending Messages](guides/sending-messages.md) guide for a complete refe
 
 Companion libraries that extend ExGram. If you have a library that extends ExGram feel free to open a discussion to add it here:
 
-- **[ExGram Router](https://hex.pm/packages/ex_gram_router)** — A declarative routing DSL that replaces `handle/2` pattern-match chains with composable `scope`/`filter`/`handle` blocks. Includes built-in filters for commands, text, callback queries, and more, plus mix tasks for inspecting your bot's route tree. See the [Router guide](guides/router.md).
-- **[ExGram FSM](https://hex.pm/packages/ex_gram_fsm)** — Finite state machine conversation management with named flows, validated transitions, pluggable storage backends, and automatic ExGram.Router integration. See the [FSM guide](guides/fsm.md).
+- **[ExGram Router](https://hex.pm/packages/ex_gram_router)** - A declarative routing DSL that replaces `handle/2` pattern-match chains with composable `scope`/`filter`/`handle` blocks. Includes built-in filters for commands, text, callback queries, and more, plus mix tasks for inspecting your bot's route tree. See the [Router guide](guides/router.md).
+- **[ExGram FSM](https://hex.pm/packages/ex_gram_fsm)** - Finite state machine conversation management with named flows, validated transitions, pluggable storage backends, and automatic ExGram.Router integration. See the [FSM guide](guides/fsm.md).
 
 ## Contributing
 

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Runs tglab.py inside a venv kept under .state, created on first use.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+venv="$here/.state/venv"
+stamp="$venv/.requirements.sha"
+want="$(sha256sum "$here/requirements.txt" | cut -d' ' -f1)"
+if [ ! -x "$venv/bin/python" ] || [ "$(cat "$stamp" 2>/dev/null)" != "$want" ]; then
+  mkdir -p "$here/.state"; chmod 700 "$here/.state"
+  python3 -m venv "$venv" >&2
+  "$venv/bin/pip" install --quiet --disable-pip-version-check -r "$here/requirements.txt" >&2
+  echo "$want" > "$stamp"
+fi
+exec "$venv/bin/python" "$here/tglab.py" "$@"

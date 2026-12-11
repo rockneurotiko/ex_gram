@@ -6,6 +6,13 @@ defmodule ExGram.Middleware do
   it to the next middleware or handler. Use middlewares for authentication, logging,
   rate limiting, or enriching the context with additional data.
 
+  A middleware can stop the pipeline by calling `halt/1`, which sets
+  `middleware_halted: true`, or by setting `halted: true` on the context itself.
+  Both flags stop the middleware chain and the handler at every entry point, and
+  differ only in the setter. Queued answers are not delivered once halted, so a
+  middleware that must send a message calls `ExGram.Dsl.send_answers/1` before
+  halting.
+
   See the [Middlewares](middlewares.md) guide for usage examples.
   """
 
@@ -35,6 +42,14 @@ defmodule ExGram.Middleware do
     %{cnt | extra: Map.put(extra, key, value)}
   end
 
+  @doc """
+  Halts the pipeline by setting `middleware_halted: true` on the context.
+
+  Both `middleware_halted` and `halted` stop the middleware chain and the handler
+  at every entry point; they differ only in the setter. Queued answers are not
+  delivered once halted, so call `ExGram.Dsl.send_answers/1` before `halt/1` when
+  a message must go out.
+  """
   def halt(%ExGram.Cnt{} = cnt) do
     %{cnt | middleware_halted: true}
   end

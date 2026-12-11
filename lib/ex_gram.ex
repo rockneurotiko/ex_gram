@@ -125,6 +125,8 @@ defmodule ExGram do
 
   # START AUTO GENERATED
 
+  # Generated from rockneurotiko/telegram_api_json@aa9f604f14e6c82845d1cf416c2784c438e22f95 on 2026-11-23.
+
   # ----------METHODS-----------
 
   # Methods

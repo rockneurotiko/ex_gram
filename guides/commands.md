@@ -18,6 +18,8 @@ defmodule MyBot do
 end
 ```
 
+Declaring the command is what makes the name an atom in the handler. A command you did not declare still reaches `handle/2`, but its name arrives as a string exactly as typed, so `/other` arrives as `{:command, "other", msg}`.
+
 Commands without a `description` are still valid - they will be handled by your bot but won't be registered in the Telegram command menu. This is useful for "hidden" commands or not useful commands in day-to-day:
 
 ```elixir
@@ -152,7 +154,7 @@ command(:help,
 )
 ```
 
-Spanish users see `/ayuda` in their menu. ExGram automatically registers `/ayuda` as a dispatch alias, so it routes to the same `:help` handler - no extra `handle` clause needed:
+Spanish users see `/ayuda` in their menu instead of `/help`. The `handle/2` clause matches the declared name, `:help`:
 
 ```elixir
 def handle({:command, :help, _msg}, context) do
@@ -248,7 +250,7 @@ defmodule MyBot do
     answer(context, "Welcome! Use /help for a list of commands.")
   end
 
-  # Handles both /help and /ayuda (Spanish alias)
+  # Handles the declared :help command
   def handle({:command, :help, _msg}, context) do
     answer(context, "Here is some help!")
   end

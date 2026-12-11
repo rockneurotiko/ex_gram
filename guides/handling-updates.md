@@ -31,26 +31,7 @@ ExGram parses updates into convenient tuples for pattern matching.
 
 Matches messages starting with `/command` or `/command@your_bot`.
 
-```elixir
-def handle({:command, "start", msg}, context) do
-  answer(context, "Welcome! You sent: #{msg}")
-end
-
-def handle({:command, "help", _msg}, context) do
-  answer(context, """
-  Available commands:
-  /start - Start the bot
-  /help - Show this help
-  /settings - Configure settings
-  """)
-end
-```
-
-The `msg` parameter contains any text after the command:
-- `/start` → `msg = ""`
-- `/start hello world` → `msg = "hello world"`
-
-You can also declare commands at the module level:
+Declare the commands your bot understands at module level:
 
 ```elixir
 command("start")
@@ -58,29 +39,57 @@ command("help", description: "Show help message")
 command("settings", description: "Configure your settings")
 ```
 
-With `setup_commands: true`, these are automatically registered with Telegram.
+With `setup_commands: true`, these are automatically registered with Telegram. Only the
+commands that carry a `description:` are registered in the bot's menu: a command without
+one still routes in `handle/2`, but it does not appear in Telegram's command list.
 
-And, once you declare them, you will receive the commands as atoms:
+A declared command arrives in `handle/2` with its name as an atom:
 
 ```elixir
 def handle({:command, :start, msg}, context) do
-  # ...
+  answer(context, "Welcome! You sent: #{msg.text}")
 end
 
-def handle({:command, :help, _msg}, context)
-def handle({:command, :settings, _msg}, context)
+def handle({:command, :help, _msg}, context) do
+  answer(context, """
+  Available commands:
+  /start - Start the bot
+  /help - Show this help
+  /settings - Configure settings
+  """)
+end
 
-# You can still handle not defined commands
-def handle({:command, "othercommand", _msg}, context)
+def handle({:command, :settings, _msg}, context) do
+  # ...
+end
 ```
 
-This is really important if you want to provide command translations or commands for different roles.
+The third element is the message, with `text` holding any text after the command:
+- `/start` → `msg.text == ""`
+- `/start hello world` → `msg.text == "hello world"`
+
+A command you did not declare still reaches `handle/2`, but its name arrives as a string, exactly as the user typed it:
+
+```elixir
+# /othercommand arrives as {:command, "othercommand", msg}
+def handle({:command, "othercommand", _msg}, context) do
+  answer(context, "Unknown command")
+end
+```
 
 Check the [commands guide](./commands.md) if you want to know more.
 
 ### Plain Text
 
 Matches regular text messages (respects [privacy mode](https://core.telegram.org/bots#privacy-mode)).
+
+> #### Captions are text {: .info}
+>
+> The caption of a photo, document or any other media is treated like message text, so
+> commands, regexes and `{:text, caption, message}` match it. A captioned photo therefore
+> reaches the `{:text, ...}` clause, not `{:message, message}`. In that case `message.photo`
+> (or `message.document`, ...) is still set, so check it inside the text clause: a
+> `{:message, message}` clause never sees a captioned message. Media without a caption arrives as `{:message, message}`.
 
 ```elixir
 def handle({:text, text, message}, context) do
@@ -106,8 +115,8 @@ defmodule MyBot.Bot do
   use ExGram.Bot, name: :my_bot
 
   # Define regex patterns
-  regex(:email, ~r/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/)
-  regex(:phone, ~r/\b\d{3}[-.]?\d{3}[-.]?\d{4}\b/)
+  regex(~r/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/, :email)
+  regex(~r/\b\d{3}[-.]?\d{3}[-.]?\d{4}\b/, :phone)
 
   def handle({:regex, :email, message}, context) do
     answer(context, "I detected an email address in your message!")
@@ -126,13 +135,13 @@ Handles button presses from inline keyboards.
 ```elixir
 def handle({:callback_query, %{data: "button_" <> id} = callback}, context) do
   context
-  |> answer_callback("Processing button #{id}")
+  |> answer_callback(callback, text: "Processing button #{id}")
   |> answer("You clicked button #{id}")
 end
 
-def handle({:callback_query, %{data: "delete"}}, context) do
+def handle({:callback_query, %{data: "delete"} = callback}, context) do
   context
-  |> answer_callback("Deleting message...")
+  |> answer_callback(callback, text: "Deleting message...")
   |> delete()
 end
 ```
@@ -146,17 +155,21 @@ Handles inline queries (e.g., `@yourbot search term`).
 ```elixir
 def handle({:inline_query, query}, context) do
   results = [
-    %{
+    %ExGram.Model.InlineQueryResultArticle{
       type: "article",
       id: "1",
       title: "Result 1",
-      input_message_content: %{message_text: "You selected result 1"}
+      input_message_content: %ExGram.Model.InputTextMessageContent{
+        message_text: "You selected result 1"
+      }
     },
-    %{
+    %ExGram.Model.InlineQueryResultArticle{
       type: "article",
       id: "2",
       title: "Result 2",
-      input_message_content: %{message_text: "You selected result 2"}
+      input_message_content: %ExGram.Model.InputTextMessageContent{
+        message_text: "You selected result 2"
+      }
     }
   ]
 
@@ -249,7 +262,7 @@ Middlewares can add custom data to `context.extra`:
 use ExGram.Middleware
 
 def call(context, _opts) do
-  user_id = extract_id(context)
+  user_id = extract_id(context.update)
   extra_data = %{user_role: fetch_user_role(user_id)}
   
   add_extra(context, extra_data)
@@ -301,14 +314,14 @@ Use multiple function clauses for clean code:
 ```elixir
 def handle({:command, :start, _}, context), do: answer(context, "Welcome!")
 def handle({:command, :help, _}, context), do: show_help(context)
-def handle({:command, :about, _}, context), do: show_about(context)
+def handle({:command, :settings, _}, context), do: show_settings(context)
 
-def handle({:callback_query, %{data: "yes"}}, context) do
-  answer_callback(context, "You chose yes!")
+def handle({:callback_query, %{data: "yes"} = query}, context) do
+  answer_callback(context, query, text: "You chose yes!")
 end
 
-def handle({:callback_query, %{data: "no"}}, context) do
-  answer_callback(context, "You chose no!")
+def handle({:callback_query, %{data: "no"} = query}, context) do
+  answer_callback(context, query, text: "You chose no!")
 end
 
 def handle({:text, text, _msg}, context) when is_binary(text) do
@@ -341,9 +354,9 @@ def handle({:message, %{from: %{id: user_id, username: username}}}, context) do
   answer(context, "Hello @#{username} (ID: #{user_id})")
 end
 
-def handle({:callback_query, %{from: user, data: data}}, context) do
+def handle({:callback_query, %{from: user, data: data} = query}, context) do
   Logger.info("User #{user.id} clicked: #{data}")
-  answer_callback(context, "Got it!")
+  answer_callback(context, query, text: "Got it!")
 end
 ```
 
@@ -351,8 +364,8 @@ end
 
 As your bot grows, a single `handle/2` function with many pattern-match clauses can become hard to navigate. Two companion libraries can help:
 
-- **[ExGram.Router](router.md)** — Replace `handle/2` clauses with a declarative `scope`/`filter`/`handle` DSL. The router dispatches updates based on composable filters (commands, text, callback queries, etc.) and lets you nest scopes for hierarchical routing. This is the recommended way to organize larger bots.
-- **[ExGram.FSM](fsm.md)** — Manage multi-step conversation flows (registration, onboarding, wizards) with named flows, validated state transitions, and pluggable storage. Integrates seamlessly with the router via automatic filter aliases.
+- **[ExGram.Router](router.md)** - Replace `handle/2` clauses with a declarative `scope`/`filter`/`handle` DSL. The router dispatches updates based on composable filters (commands, text, callback queries, etc.) and lets you nest scopes for hierarchical routing. This is the recommended way to organize larger bots.
+- **[ExGram.FSM](fsm.md)** - Manage multi-step conversation flows (registration, onboarding, wizards) with named flows, validated state transitions, and pluggable storage. Integrates seamlessly with the router via automatic filter aliases.
 
 ## Next Steps
 

@@ -107,41 +107,28 @@ if Code.ensure_loaded?(Req) do
         {:ok, decoded} ->
           {request, put_in(response.body, decoded)}
 
-        {:error, e} ->
-          {request, e}
+        {:error, reason} ->
+          {request, decode_error(reason)}
       end
     end
 
-    defp handle_result({_req, %Req.Response{status: status, body: %{ok: true, result: body}} = _response})
-         when status in 200..299 do
-      {:ok, body}
+    # Req ends a body it could not decode in the same slot it reports an exception, so the
+    # failure is already an ExGram error by the time the result is classified.
+    defp decode_error(reason) do
+      %ExGram.Error{
+        code: :invalid_response_body,
+        message: "The response body could not be decoded: #{inspect(reason)}"
+      }
     end
 
-    defp handle_result(
-           {_req, %Req.Response{body: %{ok: false, description: description, error_code: error_code} = body}}
-         ) do
-      parameters = maybe_error_parameters(body)
-
-      error = %ExGram.Error{code: error_code, message: description, metadata: %{parameters: parameters}}
-
-      {:error, error}
+    # Req pairs the request with either its response or the exception that ended the
+    # exchange, so the pair is tagged for the classifier here.
+    defp handle_result({_request, %Req.Response{} = response}) do
+      ExGram.Adapter.response({:ok, response})
     end
 
-    defp handle_result({_req, %Req.Response{body: body} = _response}) do
-      {:error, %ExGram.Error{code: :response_status_not_match, message: ExGram.Adapter.encode(body)}}
+    defp handle_result({_request, exception}) do
+      ExGram.Adapter.response({:error, exception})
     end
-
-    defp handle_result({_req, exception}) do
-      {:error, %ExGram.Error{code: exception, message: "Request failed with exception: #{inspect(exception)}"}}
-    end
-
-    defp maybe_error_parameters(%{parameters: parameters}) do
-      case ExGram.Cast.cast(parameters, {:array, ExGram.Model.ResponseParameters}) do
-        {:ok, parameters} -> parameters
-        _ -> []
-      end
-    end
-
-    defp maybe_error_parameters(_), do: []
   end
 end

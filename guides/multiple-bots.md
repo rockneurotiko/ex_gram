@@ -127,6 +127,8 @@ def handle({:command, "start", _}, context) do
 end
 ```
 
+This bot does not declare its commands, so `/start` arrives as a string with the name as typed. A command declared with `command/2` arrives with its name as an atom instead, `{:command, :start, msg}`.
+
 No additional configuration needed - the DSL knows which bot to use!
 
 ### Manual API Calls Require `bot:` Option
@@ -136,7 +138,7 @@ When making direct ExGram method calls (outside the DSL), you **must** explicitl
 ```elixir
 def handle({:command, "notify_admin", _}, context) do
   admin_chat_id = get_admin_id()
-  user = extract_user(context)
+  {:ok, user} = extract_user(context.update)
 
   # CORRECT: Use context.name to identify the bot
   ExGram.send_message(

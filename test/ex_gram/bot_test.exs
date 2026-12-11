@@ -1,8 +1,11 @@
 defmodule ExGram.BotTest do
-  use ExUnit.Case, async: true
+  # Adapter resolution reads the code server, and the tests below take the adapter beams off
+  # the code path, so this module cannot run next to other tests.
+  use ExUnit.Case, async: false
   use ExGram.Test
 
   import ExGram.TestHelpers
+  import ExGram.TestSupport.CodeUnloading
 
   @moduletag :capture_log
 
@@ -658,6 +661,163 @@ defmodule ExGram.BotTest do
     end
   end
 
+  # --- Error Callback ---
+
+  describe "error callback" do
+    defmodule AnsweringBot do
+      @moduledoc false
+      use ExGram.Bot, name: :answering_bot
+
+      command("start")
+
+      def handle({:command, :start, _}, context) do
+        answer(context, "Welcome!")
+      end
+    end
+
+    defmodule OverridingErrorBot do
+      @moduledoc false
+      use ExGram.Bot, name: :overriding_error_bot
+
+      command("start")
+
+      def handle({:command, :start, _}, context) do
+        answer(context, "Welcome!")
+      end
+
+      @impl ExGram.Handler
+      def handle_error(error) do
+        Logger.warning("handled by the override")
+        error
+      end
+    end
+
+    defmodule NoHandlerBot do
+      @moduledoc false
+      use ExGram.Bot, name: :no_handler_bot
+    end
+
+    defp start_update(text) do
+      build_update(%{
+        message: build_message(%{chat: build_chat(%{id: 123}), text: text})
+      })
+    end
+
+    defp error_lines(log) do
+      log |> String.split("\n", trim: true) |> Enum.filter(&String.contains?(&1, "[error]"))
+    end
+
+    test "a failed answer logs one line and the bot keeps running", context do
+      {bot_name, _} = ExGram.Test.start_bot(context, AnsweringBot)
+
+      ExGram.Test.expect(
+        :send_message,
+        {:error, %ExGram.Error{code: 403, message: "Forbidden", metadata: %{parameters: []}}}
+      )
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          ExGram.Test.push_update(bot_name, start_update("/start"))
+        end)
+
+      assert [line] = error_lines(log)
+      assert line =~ "sendMessage"
+      assert line =~ "403"
+      assert line =~ "Forbidden"
+
+      assert is_pid(Process.whereis(bot_name)) and Process.alive?(Process.whereis(bot_name))
+    end
+
+    test "an error whose metadata is a struct logs one line and the bot keeps running", context do
+      {bot_name, _} = ExGram.Test.start_bot(context, AnsweringBot)
+
+      ExGram.Test.expect(
+        :send_message,
+        {:error, %ExGram.Error{code: 400, message: "Bad Request", metadata: struct(URI)}}
+      )
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          ExGram.Test.push_update(bot_name, start_update("/start"))
+        end)
+
+      assert [line] = error_lines(log)
+      assert line =~ "sendMessage"
+      assert line =~ "400"
+      assert line =~ "Bad Request"
+
+      assert is_pid(Process.whereis(bot_name)) and Process.alive?(Process.whereis(bot_name))
+    end
+
+    test "an error with no code logs no code label", context do
+      {bot_name, _} = ExGram.Test.start_bot(context, AnsweringBot)
+
+      # A response that does not cast to the expected type yields an error with no
+      # code, which the executer still labels with the method.
+      ExGram.Test.stub(:send_message, true)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          ExGram.Test.push_update(bot_name, start_update("/start"))
+        end)
+
+      assert [line] = error_lines(log)
+      assert line =~ "sendMessage"
+      refute line =~ "code nil"
+      assert line =~ "Expected a map for type ExGram.Model.Message, got: true"
+
+      assert is_pid(Process.whereis(bot_name)) and Process.alive?(Process.whereis(bot_name))
+    end
+
+    test "an overridden callback replaces the default log", context do
+      {bot_name, _} = ExGram.Test.start_bot(context, OverridingErrorBot)
+
+      ExGram.Test.expect(
+        :send_message,
+        {:error, %ExGram.Error{code: 403, message: "Forbidden", metadata: %{parameters: []}}}
+      )
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          ExGram.Test.push_update(bot_name, start_update("/start"))
+        end)
+
+      assert log =~ "handled by the override"
+      refute log =~ "ExGram error"
+    end
+
+    test "an unhandled update logs nothing", context do
+      {bot_name, _} = ExGram.Test.start_bot(context, NoHandlerBot)
+
+      handler_id = "unhandled-update-#{System.unique_integer([:positive])}"
+      test_pid = self()
+
+      :telemetry.attach(
+        handler_id,
+        [:ex_gram, :handler, :stop],
+        fn _event, _measurements, metadata, pid -> send(pid, {:handler_stopped, metadata}) end,
+        test_pid
+      )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          ExGram.Test.push_update(bot_name, start_update("just text"))
+
+          # Proves the update reached the default handle/2, which returns the
+          # not-handled sentinel instead of logging.
+          assert_receive {:handler_stopped, %{bot: ^bot_name, result_context: %ExGram.Error{code: :not_handled}}},
+                         1000
+        end)
+
+      # A warning would come from the dispatcher's unexpected-return branch, which the
+      # default handle/2 must not reach.
+      assert error_lines(log) == []
+      refute log =~ "[warning]"
+    end
+  end
+
   # --- Regex Pattern Handling ---
 
   describe "regex pattern handling" do
@@ -868,6 +1028,491 @@ defmodule ExGram.BotTest do
       assert body1[:text] == "First message"
       assert body2[:text] == "Second message"
       assert body3[:text] == "Third message"
+    end
+  end
+
+  # --- Middleware Halting ---
+
+  describe "middleware halting" do
+    defmodule SignalMiddleware do
+      @moduledoc false
+      use ExGram.Middleware
+
+      def call(cnt, %{signal: signal, mode: mode}) do
+        send(cnt.extra.test_pid, {:middleware_ran, signal})
+
+        case mode do
+          :pass -> cnt
+          :halt -> halt(cnt)
+          :set_halted -> %{cnt | halted: true}
+          :queue_and_halt -> cnt |> ExGram.Dsl.answer("queued by the middleware") |> halt()
+        end
+      end
+    end
+
+    defmodule Recorder do
+      @moduledoc false
+
+      def handle(info, cnt) do
+        send(cnt.extra.test_pid, {:handler_ran, info})
+        cnt
+      end
+    end
+
+    defmodule HaltBot do
+      @moduledoc false
+      use ExGram.Bot, name: :halt_middleware_bot
+
+      middleware(SignalMiddleware, %{signal: :first, mode: :halt})
+
+      def handle(info, cnt), do: Recorder.handle(info, cnt)
+    end
+
+    defmodule HaltedBot do
+      @moduledoc false
+      use ExGram.Bot, name: :halted_field_bot
+
+      middleware(SignalMiddleware, %{signal: :first, mode: :set_halted})
+      middleware(SignalMiddleware, %{signal: :second, mode: :pass})
+
+      def handle(info, cnt), do: Recorder.handle(info, cnt)
+    end
+
+    defmodule QueueHaltBot do
+      @moduledoc false
+      use ExGram.Bot, name: :queue_halt_bot
+
+      middleware(SignalMiddleware, %{signal: :first, mode: :queue_and_halt})
+
+      def handle(info, cnt), do: Recorder.handle(info, cnt)
+    end
+
+    defmodule QueueThenHaltHandlerBot do
+      @moduledoc false
+      use ExGram.Bot, name: :queue_then_halt_handler_bot
+
+      def handle(info, cnt) do
+        send(cnt.extra.test_pid, {:handler_ran, info})
+        cnt |> ExGram.Dsl.answer("queued by the handler") |> ExGram.Middleware.halt()
+      end
+    end
+
+    defp start_bot_for(context, bot_module) do
+      {bot_name, _} = ExGram.Test.start_bot(context, bot_module)
+      bot_name
+    end
+
+    # The dispatcher is registered under the bot module's own name so that the module's
+    # generated message/2 reaches this test's instance. One test per module uses this.
+    defp start_bot_under_its_name(context, bot_module) do
+      {bot_name, _} = ExGram.Test.start_bot(context, bot_module, bot_name: bot_module.name())
+      bot_name
+    end
+
+    defp send_update(bot_name) do
+      update =
+        build_update(%{
+          message: build_message(%{chat: build_chat(%{id: 123}), text: "hello"})
+        })
+
+      ExGram.Test.push_update(bot_name, update)
+    end
+
+    # A cast and an info carry no reply, so the dispatcher is asked for its state to wait
+    # until the message it is handling has been handled.
+    defp send_cast(bot_name) do
+      :ok = GenServer.cast(bot_name, :payload)
+      :sys.get_state(bot_name)
+      :ok
+    end
+
+    defp send_info(bot_name) do
+      send(Process.whereis(bot_name), :payload)
+      :sys.get_state(bot_name)
+      :ok
+    end
+
+    test "a middleware halt stops the handler for an update", context do
+      bot_name = start_bot_for(context, HaltBot)
+
+      assert :ok = send_update(bot_name)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+
+    test "the halted field stops the rest of the chain and the handler for an update", context do
+      bot_name = start_bot_for(context, HaltedBot)
+
+      assert :ok = send_update(bot_name)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:middleware_ran, :second}
+      refute_received {:handler_ran, _}
+    end
+
+    test "a middleware halt stops a queued answer from being sent for an update", context do
+      bot_name = start_bot_for(context, QueueHaltBot)
+
+      assert :ok = send_update(bot_name)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+
+    test "a handler that queues an answer and then halts sends nothing for an update", context do
+      bot_name = start_bot_for(context, QueueThenHaltHandlerBot)
+
+      assert :ok = send_update(bot_name)
+
+      assert_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+
+    test "a middleware halt stops the handler for a cast", context do
+      bot_name = start_bot_for(context, HaltBot)
+
+      assert :ok = send_cast(bot_name)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+
+    test "the halted field stops the rest of the chain and the handler for a cast", context do
+      bot_name = start_bot_for(context, HaltedBot)
+
+      assert :ok = send_cast(bot_name)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:middleware_ran, :second}
+      refute_received {:handler_ran, _}
+    end
+
+    test "a middleware halt stops a queued answer from being sent for a cast", context do
+      bot_name = start_bot_for(context, QueueHaltBot)
+
+      assert :ok = send_cast(bot_name)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+
+    test "a middleware halt stops the handler for an info", context do
+      bot_name = start_bot_for(context, HaltBot)
+
+      assert :ok = send_info(bot_name)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+
+    test "the halted field stops the rest of the chain and the handler for an info", context do
+      bot_name = start_bot_for(context, HaltedBot)
+
+      assert :ok = send_info(bot_name)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:middleware_ran, :second}
+      refute_received {:handler_ran, _}
+    end
+
+    test "a middleware halt stops a queued answer from being sent for an info", context do
+      bot_name = start_bot_for(context, QueueHaltBot)
+
+      assert :ok = send_info(bot_name)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+
+    test "a middleware halt stops the handler for a message", context do
+      start_bot_under_its_name(context, HaltBot)
+
+      assert :halted = HaltBot.message(:origin, :payload)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+
+    test "the halted field stops the rest of the chain and the handler for a message", context do
+      start_bot_under_its_name(context, HaltedBot)
+
+      assert :halted = HaltedBot.message(:origin, :payload)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:middleware_ran, :second}
+      refute_received {:handler_ran, _}
+    end
+
+    test "a middleware halt stops a queued answer from being sent for a message", context do
+      start_bot_under_its_name(context, QueueHaltBot)
+
+      assert :halted = QueueHaltBot.message(:origin, :payload)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+
+    test "a middleware halt stops the handler for a direct call to the dispatcher", context do
+      bot_name = start_bot_for(context, HaltBot)
+
+      assert :halted = GenServer.call(bot_name, :payload)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+
+    test "the halted field stops the rest of the chain and the handler for a direct call", context do
+      bot_name = start_bot_for(context, HaltedBot)
+
+      assert :halted = GenServer.call(bot_name, :payload)
+
+      assert_received {:middleware_ran, :first}
+      refute_received {:middleware_ran, :second}
+      refute_received {:handler_ran, _}
+    end
+
+    test "a handler that queues an answer and then halts sends nothing for a direct call", context do
+      bot_name = start_bot_for(context, QueueThenHaltHandlerBot)
+
+      assert :halted = GenServer.call(bot_name, :payload)
+
+      assert_received {:handler_ran, _}
+      assert ExGram.Test.get_calls() == []
+    end
+  end
+
+  # --- Adapter Selection ---
+
+  describe "adapter selection" do
+    defmodule StubAdapter do
+      @moduledoc false
+      @behaviour ExGram.Adapter
+
+      @impl ExGram.Adapter
+      def request(_verb, _path, _body, _opts), do: {:ok, %{message_id: 42}}
+    end
+
+    defmodule AdapterlessBot do
+      @moduledoc false
+      use ExGram.Bot, name: :adapterless_bot
+    end
+
+    defmodule NoRequestAdapter do
+      @moduledoc false
+    end
+
+    setup do
+      configured = Application.get_env(:ex_gram, :adapter)
+      Application.delete_env(:ex_gram, :adapter)
+
+      on_exit(fn ->
+        if configured do
+          Application.put_env(:ex_gram, :adapter, configured)
+        else
+          Application.delete_env(:ex_gram, :adapter)
+        end
+      end)
+
+      :ok
+    end
+
+    test "Req is used when Tesla is not loaded" do
+      without_loaded([Tesla], fn ->
+        refute Code.ensure_loaded?(Tesla)
+        assert {:ok, ExGram.Adapter.Req} = ExGram.Adapter.resolve([])
+      end)
+    end
+
+    test "Req wins when both adapters are loaded" do
+      assert Code.ensure_loaded?(Req) and Code.ensure_loaded?(Tesla)
+      assert {:ok, ExGram.Adapter.Req} = ExGram.Adapter.resolve([])
+    end
+
+    test "a configured adapter is used whatever is loaded" do
+      Application.put_env(:ex_gram, :adapter, StubAdapter)
+
+      assert {:ok, StubAdapter} = ExGram.Adapter.resolve([])
+    end
+
+    test "an adapter passed to the call wins over the configured one" do
+      Application.put_env(:ex_gram, :adapter, ExGram.Adapter.Tesla)
+
+      assert {:ok, StubAdapter} = ExGram.Adapter.resolve(adapter: StubAdapter)
+    end
+
+    test "a bot refuses to start when no adapter is usable" do
+      without_loaded([Req, Tesla], fn ->
+        refute Code.ensure_loaded?(Req) or Code.ensure_loaded?(Tesla)
+
+        assert {:error, %ExGram.Error{code: :no_adapter, message: message}} =
+                 AdapterlessBot.start_link(method: :noup)
+
+        assert message =~ "ExGram.Adapter.Req"
+        assert message =~ "ExGram.Adapter.Tesla"
+        assert message =~ "ExGram.Adapter.Req when Req is loaded"
+        assert message =~ "ExGram.Adapter.Tesla when Tesla is loaded"
+      end)
+    end
+
+    test "a send with no usable adapter returns an error instead of raising" do
+      without_loaded([Req, Tesla], fn ->
+        assert {:error, %ExGram.Error{code: :no_adapter, metadata: %{method: "sendMessage"}}} =
+                 ExGram.send_message(123, "Hello")
+      end)
+    end
+
+    test "a send naming its own adapter needs no built-in one" do
+      without_loaded([Req, Tesla], fn ->
+        assert {:error, %ExGram.Error{code: :no_adapter}} =
+                 ExGram.send_message(123, "Hello", token: "TOKEN")
+
+        assert {:ok, %ExGram.Model.Message{message_id: 42}} =
+                 ExGram.send_message(123, "Hello", token: "TOKEN", adapter: StubAdapter)
+      end)
+    end
+
+    test "every shipped adapter resolves when it is available" do
+      adapters = [
+        ExGram.Adapter.Req,
+        ExGram.Adapter.Tesla,
+        ExGram.Adapter.Test,
+        ExGram.Adapter.Maxwell
+      ]
+
+      for adapter <- adapters, Code.ensure_loaded?(adapter) do
+        assert {:ok, ^adapter} = ExGram.Adapter.resolve(adapter: adapter)
+      end
+    end
+
+    test "an adapter that is not a module is rejected" do
+      for adapter <- ["Req", 42] do
+        assert {:error, %ExGram.Error{code: :invalid_adapter, message: message}} =
+                 ExGram.Adapter.resolve(adapter: adapter)
+
+        assert message =~ "is not a module"
+      end
+    end
+
+    test "a loaded module without request/4 is rejected" do
+      for adapter <- [Enum, NoRequestAdapter] do
+        assert {:error, %ExGram.Error{code: :invalid_adapter, message: message}} =
+                 ExGram.Adapter.resolve(adapter: adapter)
+
+        assert message =~ "does not export request/4"
+      end
+    end
+
+    test "a module that is not loaded is rejected" do
+      refute Code.ensure_loaded?(NotLoaded.Anywhere)
+
+      assert {:error, %ExGram.Error{code: :invalid_adapter, message: message}} =
+               ExGram.Adapter.resolve(adapter: NotLoaded.Anywhere)
+
+      assert message =~ "is not a loaded module"
+    end
+
+    test "a bot refuses to start when the adapter it is given cannot serve a call" do
+      assert {:error, %ExGram.Error{code: :invalid_adapter}} =
+               AdapterlessBot.start_link(method: :noup, adapter: Enum)
+    end
+
+    test "a bot whose own requests would have no adapter refuses to start" do
+      without_loaded([Req, Tesla], fn ->
+        # The framework requests carry no adapter option, so a bot-level one cannot serve them
+        # and the bot is refused now rather than on its first getMe.
+        assert {:error, %ExGram.Error{code: :no_adapter}} =
+                 AdapterlessBot.start_link(method: :noup, adapter: StubAdapter)
+      end)
+    end
+
+    test "a send naming an unusable adapter returns an error instead of raising" do
+      assert {:error, %ExGram.Error{code: :invalid_adapter, metadata: %{method: "sendMessage"}}} =
+               ExGram.send_message(123, "Hello", token: "TOKEN", adapter: Enum)
+    end
+  end
+
+  # --- Token Resolution ---
+
+  describe "token resolution" do
+    defmodule TokenBot do
+      @moduledoc false
+      use ExGram.Bot, name: :token_test_bot
+    end
+
+    setup do
+      configured = Application.get_env(:ex_gram, :token)
+      Application.delete_env(:ex_gram, :token)
+
+      on_exit(fn ->
+        if configured do
+          Application.put_env(:ex_gram, :token, configured)
+        else
+          Application.delete_env(:ex_gram, :token)
+        end
+      end)
+
+      :ok
+    end
+
+    test "startup fails naming the option and the config key when there is no token" do
+      assert {:error, %ExGram.Error{code: :missing_token, message: message}} =
+               TokenBot.start_link(method: :noup)
+
+      assert message =~ "token:"
+      assert message =~ ":ex_gram, token:"
+    end
+
+    test "a nil token is treated as absent" do
+      assert {:error, %ExGram.Error{code: :missing_token}} =
+               TokenBot.start_link(method: :noup, token: nil)
+    end
+
+    test "an empty token is treated as absent" do
+      assert {:error, %ExGram.Error{code: :missing_token}} =
+               TokenBot.start_link(method: :noup, token: "")
+    end
+
+    test "a token that is not a string is treated as absent" do
+      assert {:error, %ExGram.Error{code: :missing_token}} =
+               TokenBot.start_link(method: :noup, token: {:system, "BOT_TOKEN"})
+    end
+
+    test "a token only in config is used" do
+      Application.put_env(:ex_gram, :token, "CONFIG_TOKEN")
+
+      start_bot!()
+
+      assert ExGram.Token.fetch(bot: TokenBot.name()) == "CONFIG_TOKEN"
+    end
+
+    test "an empty token option falls back to the configured one" do
+      Application.put_env(:ex_gram, :token, "CONFIG_TOKEN")
+
+      start_bot!(token: "")
+
+      assert ExGram.Token.fetch(bot: TokenBot.name()) == "CONFIG_TOKEN"
+    end
+
+    test "the token option wins over the configured one" do
+      Application.put_env(:ex_gram, :token, "CONFIG_TOKEN")
+
+      start_bot!(token: "OPTION_TOKEN")
+
+      assert ExGram.Token.fetch(bot: TokenBot.name()) == "OPTION_TOKEN"
+    end
+
+    defp start_bot!(opts \\ []) do
+      start_supervised!({TokenBot, Keyword.merge([method: :noup, get_me: false], opts)})
     end
   end
 

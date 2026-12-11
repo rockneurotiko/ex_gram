@@ -5,6 +5,8 @@ defmodule ExGram.TelemetryTest do
 
   alias ExGram.Updates.Polling
 
+  @moduletag :capture_log
+
   setup {ExGram.Test, :set_from_context}
   setup {ExGram.Test, :verify_on_exit!}
 
@@ -373,7 +375,9 @@ defmodule ExGram.TelemetryTest do
       # This test just verifies the event is not fired for a normal update.
       ExGram.Test.push_update(bot_name, update)
 
-      refute_receive {:telemetry, [:ex_gram, :handler, :exception], _, _}, 200
+      # push_update runs the handler inline and blocks until it completes, so an
+      # exception event would already be in the mailbox if one had been emitted.
+      refute_received {:telemetry, [:ex_gram, :handler, :exception], _, _}
     end
   end
 
@@ -568,7 +572,7 @@ defmodule ExGram.TelemetryTest do
         Polling.start_link(%{
           bot: bot_name,
           token: "fake-token",
-          get_updates_opts: [timeout: 30_000],
+          polling_timeout: 10,
           delete_webhook: false
         })
 
@@ -719,10 +723,9 @@ defmodule ExGram.TelemetryTest do
 
       ExGram.Test.allow(test_pid, Process.whereis(bot_name))
 
-      ExGram.Test.stub(:get_updates, fn _body ->
-        Process.sleep(:infinity)
-        {:ok, []}
-      end)
+      # The stub answers at once: a fetch blocked in the stub would keep the
+      # worker from processing the stop below, racing the 10 ms first fetch.
+      ExGram.Test.stub(:get_updates, fn _body -> {:ok, []} end)
 
       # Attach telemetry after the :test updates worker is already started
       # to avoid catching its :init event
@@ -732,6 +735,7 @@ defmodule ExGram.TelemetryTest do
         Polling.start_link(%{
           bot: bot_name,
           token: "fake-token",
+          polling_timeout: 10,
           delete_webhook: false
         })
 
@@ -744,7 +748,7 @@ defmodule ExGram.TelemetryTest do
       assert meta.bot == bot_name
       assert meta.method == :polling
 
-      Process.exit(polling_pid, :normal)
+      GenServer.stop(polling_pid)
     end
 
     test "emits shutdown event for polling worker", context do
@@ -756,21 +760,21 @@ defmodule ExGram.TelemetryTest do
 
       ExGram.Test.allow(test_pid, Process.whereis(bot_name))
 
-      ExGram.Test.stub(:get_updates, fn _body ->
-        Process.sleep(:infinity)
-        {:ok, []}
-      end)
+      # The stub answers at once: a fetch blocked in the stub would keep the
+      # worker from processing the stop below, racing the 10 ms first fetch.
+      ExGram.Test.stub(:get_updates, fn _body -> {:ok, []} end)
 
       {:ok, polling_pid} =
         Polling.start_link(%{
           bot: bot_name,
           token: "fake-token",
+          polling_timeout: 10,
           delete_webhook: false
         })
 
       ExGram.Test.allow(self(), polling_pid)
 
-      Process.exit(polling_pid, :normal)
+      GenServer.stop(polling_pid)
 
       assert_receive {:telemetry, [:ex_gram, :updates, :shutdown], measurements, meta}, 500
 
