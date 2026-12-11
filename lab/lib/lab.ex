@@ -178,6 +178,8 @@ defmodule Lab do
 
   defp remember(:secretary), do: remember_batches(nil)
 
+  defp remember(_), do: :ok
+
   # Page through the pending queue before drain/1 forgets it with offset: -1: one
   # batch holds at most 100 updates, and the business_connection update can sit
   # past the first batch. ack/2 caches any connection in a batch before it
@@ -199,8 +201,6 @@ defmodule Lab do
         e
     end
   end
-
-  defp remember(_), do: :ok
 
   @doc "The test bot's user id (from its token prefix)."
   def test_id, do: Env.token(:test) |> String.split(":") |> hd() |> String.to_integer()
