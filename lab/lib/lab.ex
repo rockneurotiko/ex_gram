@@ -64,8 +64,10 @@ defmodule Lab do
   end
 
   # Confirmed updates are gone for good, so keep the connection id whenever one passes by.
+  # The latest id in the batch wins: ack/2 confirms the whole batch, so caching an
+  # earlier message's id would discard a newer connection update in the same batch.
   defp remember_connection(ups) do
-    id = Enum.find_value(ups, &connection_of/1)
+    id = Enum.find_value(Enum.reverse(ups), &connection_of/1)
     if id, do: File.write!(cache_path(), id)
   end
 
@@ -102,12 +104,13 @@ defmodule Lab do
 
       case ExGram.get_updates(
              [timeout: min(secs, 10), allowed_updates: @updates] ++
-               as(:secretary)
+               deadline_adapter_opts(deadline) ++ as(:secretary)
            ) do
         {:ok, ups} ->
           case Enum.find(ups, &reply_from_test?/1) do
             nil ->
-              with :ok <- ack(:secretary, ups), do: do_wait(deadline)
+              with :ok <- ack(:secretary, ups, nil, deadline_adapter_opts(deadline)),
+                   do: do_wait(deadline)
 
             update ->
               # Confirm only up to the reply that is returned: a second reply in the same
@@ -116,7 +119,7 @@ defmodule Lab do
               # rejection (an error struct with an integer code) is returned as the
               # error; a transport or otherwise ambiguous ack failure still returns
               # the reply already held, accepting a possible duplicate next time.
-              case ack(:secretary, ups, update.update_id) do
+              case ack(:secretary, ups, update.update_id, deadline_adapter_opts(deadline)) do
                 :ok -> {:ok, update.business_message}
                 {:error, %ExGram.Error{code: code} = e} when is_integer(code) -> {:error, e}
                 {:error, _} -> {:ok, update.business_message}
@@ -139,16 +142,23 @@ defmodule Lab do
   end
 
   @doc "Drops pending updates of one bot and resets its update subscription. Returns `{:ok, :ok}` or the API error."
+  def drain(:secretary) do
+    # No offset: -1 for the secretary: it forgets every update it does not return, and a
+    # business_connection arriving after the paging scan (followed by any other update)
+    # would be discarded unscanned, taking the only copy of the connection id with it.
+    # remember_batches/1 already scans and acks every batch, and its calls carry the
+    # final subscription (@updates plus "message"), so nothing is left for a negative
+    # offset to do. Updates arriving after the last empty batch stay pending for the
+    # next scan instead of being forgotten.
+    with :ok <- remember(:secretary), do: {:ok, :ok}
+  end
+
   def drain(who) do
     # An empty list restores Telegram's default subscription, which it otherwise remembers per bot:
-    # restricting the test bot here would silently stop its callback queries.
-    allowed = if who == :secretary, do: @updates ++ ["message"], else: []
-    # offset: -1 forgets the updates it does not return, and a pending business_connection can
-    # hold the only copy of the connection id, so it is cached first. A failed caching step
-    # stops here: the negative offset would confirm that update away without a copy.
-
-    with :ok <- remember(who),
-         {:ok, ups} <- ExGram.get_updates([offset: -1, timeout: 0, allowed_updates: allowed] ++ as(who)),
+    # restricting the test bot here would silently stop its callback queries. offset: -1
+    # forgets all but the newest update, which ack/2 then confirms: the test bot drain
+    # intent, with no connection id at stake.
+    with {:ok, ups} <- ExGram.get_updates([offset: -1, timeout: 0, allowed_updates: []] ++ as(who)),
          :ok <- ack(who, ups) do
       {:ok, :ok}
     end
@@ -162,15 +172,23 @@ defmodule Lab do
     end
   end
 
-  defp ack(who, ups, upto \\ nil)
+  # The Telegram timeout bounds long polling, not the HTTP request, so do_wait bounds
+  # both by the remaining deadline (plus a small slack for the response in flight).
+  # Without it a stalled request sits out the adapter's 60 second receive timeout.
+  defp deadline_adapter_opts(deadline) do
+    left = deadline - System.monotonic_time(:millisecond)
+    [adapter_opts: [receive_timeout: max(left, 500) + 2_000]]
+  end
 
-  defp ack(_who, [], _upto), do: :ok
+  defp ack(who, ups, upto \\ nil, adapter_opts \\ [])
 
-  defp ack(who, ups, upto) do
+  defp ack(_who, [], _upto, _adapter_opts), do: :ok
+
+  defp ack(who, ups, upto, adapter_opts) do
     if who == :secretary, do: remember_connection(ups)
     last = upto || Enum.max(Enum.map(ups, & &1.update_id))
     # confirms everything up to `last` so the rest is delivered again
-    case ExGram.get_updates([offset: last + 1, timeout: 0, limit: 1] ++ as(who)) do
+    case ExGram.get_updates([offset: last + 1, timeout: 0, limit: 1] ++ adapter_opts ++ as(who)) do
       {:ok, _} -> :ok
       {:error, _} = e -> e
     end
@@ -180,12 +198,13 @@ defmodule Lab do
 
   defp remember(_), do: :ok
 
-  # Page through the pending queue before drain/1 forgets it with offset: -1: one
-  # batch holds at most 100 updates, and the business_connection update can sit
-  # past the first batch. ack/2 caches any connection in a batch before it
-  # confirms that batch, so paging only ever confirms updates already scanned.
+  # Page through the pending queue until it is empty: one batch holds at most 100
+  # updates, and the business_connection update can sit past the first batch.
+  # ack/2 caches the latest connection in a batch before it confirms that batch,
+  # so paging only ever confirms updates already scanned. The allowed list is the
+  # secretary drain subscription (@updates plus "message"), plain messages included.
   defp remember_batches(offset) do
-    opts = [timeout: 0, limit: 100, allowed_updates: @updates] ++ as(:secretary)
+    opts = [timeout: 0, limit: 100, allowed_updates: @updates ++ ["message"]] ++ as(:secretary)
     opts = if offset, do: Keyword.put(opts, :offset, offset), else: opts
 
     case ExGram.get_updates(opts) do
