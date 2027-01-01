@@ -92,7 +92,7 @@ config :ex_gram, Tesla.Middleware.Logger, level: :debug
 
 #### Tesla Middlewares
 
-You can add custom [Tesla middlewares](https://github.com/teamon/tesla#middleware) to ExGram:
+You can add custom [Tesla middlewares](https://github.com/elixir-tesla/tesla#middleware) to ExGram:
 
 ```elixir
 config :ex_gram, ExGram.Adapter.Tesla,
